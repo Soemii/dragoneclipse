@@ -25,17 +25,19 @@ export const parseCode = (input) => {
 
 /**
  * Hält die Verbindung und baut sie nach Abbrüchen neu auf.
- * onPeer(data) liefert false, wenn der Absender nicht der erwartete Mitspieler ist.
+ * onPeer(data, isOccupied) liefert { isAccepted, handover }. isOccupied: Jemand anderes ist gerade verbunden.
+ * handover ist der Stand eines abgelösten Mitspielers und geht an den neuen, dort an onHandover.
  * onEntries(kind, entries) erhält Teile der Sammlung des Mitspielers, ungeprüft.
  * onStatus: 'connecting' | 'waiting' | 'connected' | 'rejected'
  */
-export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onStatus }) => {
+export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onHandover, onStatus }) => {
   const isHost = role === 'host';
   let peer = null;
   let active = null;
   let lastSeen = 0;
   let retryTimer = null;
   let stopped = false;
+  let isRejected = false;
 
   const send = (message, connection = active) => {
     if (connection?.open) connection.send(message);
@@ -80,12 +82,16 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
   const receive = (connection, message) => {
     if (stopped) return;
     if (message?.type === 'rejected' && !isHost) {
-      stop();
+      isRejected = true;
+      if (connection === active) active = null;
       onStatus('rejected');
+      connection.close();
+      retry();
       return;
     }
     if (message?.type === 'state') {
-      if (!onPeer(message.own)) {
+      const { isAccepted, handover } = onPeer(message.own, active !== null && connection !== active);
+      if (!isAccepted) {
         send({ type: 'rejected' }, connection);
         setTimeout(() => connection.close(), 500);
         return;
@@ -93,13 +99,20 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
       if (connection !== active) {
         const previous = active;
         active = connection;
+        isRejected = false;
         cancelRetry();
         previous?.close();
+        if (isHost) {
+          sendState(connection);
+          sendLibrary(connection);
+        }
+        if (handover) send({ type: 'handover', own: handover }, connection);
         onStatus('connected');
       }
     }
     if (connection !== active) return;
     lastSeen = Date.now();
+    if (message?.type === 'handover') onHandover(message.own);
     if (message?.type === 'library') onEntries(message.kind, message.entries);
   };
 
@@ -110,7 +123,9 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
       connection.close();
       if (!isHost) retry();
     }, CONNECT_MS);
+    // Der Host antwortet erst, wenn er den Gast angenommen hat.
     connection.on('open', () => {
+      if (isHost) return;
       sendState(connection);
       sendLibrary(connection);
     });
@@ -133,7 +148,7 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
     peer = null;
     active = null;
     old?.destroy();
-    onStatus('connecting');
+    if (!isRejected) onStatus('connecting');
     const options = { config: RTC_CONFIG };
     const current = isHost ? new window.Peer(PREFIX + code, options) : new window.Peer(options);
     peer = current;
@@ -151,6 +166,7 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
       if (current === peer && !stopped && !current.destroyed) current.reconnect();
     }, RETRY_MS));
     current.on('error', () => {
+      isRejected = false;
       if (current === peer && !active) retry();
     });
     current.on('close', () => {

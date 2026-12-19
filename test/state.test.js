@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario, enemyTotals,
-  newOwn, parseCreature, parseOwn, remaining, resolveHit, startFight, toggleCorruption, zeroCounters,
+  newOwn, parseCreature, parseOwn, remaining, replacePartner, resolveHit, startFight, toggleCorruption, zeroCounters,
 } from '../js/state.js';
 
 const creature = (id, over = {}) => ({
@@ -251,4 +251,29 @@ test('Verderbnis erhöht Angriff und Verteidigung des Gegners', () => {
   const own = toggleCorruption(duel({ strength: 3, defense: 0 }, { defense: 1, strength: 3 }), card);
   assert.equal(hit(own).damage, 1);
   assert.equal(hit(own, { isDefending: true }).damage, 5);
+});
+
+test('Partnerwechsel: Gegnerschaden bleibt und zählt auch bei Rückkehr des alten nur einmal', () => {
+  let [a, b] = pair();
+  a = changeEnemy(a, b, 'damage', 2);
+  b = changeEnemy(b, a, 'damage', 5);
+  const newcomer = player('c');
+  const next = replacePartner(a, b, newcomer, 'f2');
+  assert.equal(enemyTotals(next, adoptPeer(newcomer, next)).damage, 7);
+  assert.equal(enemyTotals(next, adoptPeer(b, next)).damage, 7);
+  assert.deepEqual(next.fight.enemy, a.fight.enemy);
+});
+
+test('Partnerwechsel: laufender Kampf gewinnt gegen alte Kämpfe des Neuen', () => {
+  const [a, b] = pair();
+  let newcomer = player('c');
+  for (const id of ['x1', 'x2', 'x3']) newcomer = startFight(newcomer, creature('alt'), id);
+  const next = replacePartner(a, b, newcomer, 'f2');
+  assert.equal(adoptPeer(next, newcomer), next);
+  assert.equal(adoptPeer(newcomer, next).fight.id, 'f2');
+});
+
+test('Partnerwechsel ohne laufenden Kampf ändert nichts', () => {
+  const own = player('a');
+  assert.equal(replacePartner(own, player('b'), player('c'), 'f2'), own);
 });
