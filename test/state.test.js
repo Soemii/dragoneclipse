@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario, enemyTotals,
-  newOwn, parseCreature, parseOwn, remaining, startFight, toggleCorruption, zeroCounters,
+  newOwn, parseCreature, parseOwn, remaining, resolveHit, startFight, toggleCorruption, zeroCounters,
 } from '../js/state.js';
 
 const creature = (id, over = {}) => ({
@@ -182,4 +182,73 @@ test('Quest-Werte im Spiel überstehen JSON, ungültige werden verworfen', () =>
   const own = { ...base, mystlings: [{ ...m, ...exalted, exalted, isExalted: true }] };
   assert.deepEqual(parseOwn(JSON.parse(JSON.stringify(own))), own);
   for (const bad of ['x', {}, { ...exalted, health: 0 }]) assert.equal(parseCreature({ ...creature('x'), exalted: bad }), null);
+});
+
+const duel = (mystling = {}, enemy = {}) => {
+  const base = player('a');
+  return startFight({ ...base, mystlings: [{ ...base.mystlings[0], ...mystling }] }, creature('enemy', enemy), 'f1');
+};
+const hit = (own, options = {}, peer = null) => resolveHit(own, peer, 'm-a', {
+  isDefending: false, isDeal: false, amount: 0, pierce: 0, extra: 0, isDrain: false, ...options,
+});
+
+test('Angriff: Strength minus Defense, Beispiele aus dem Regelheft', () => {
+  const result = hit(duel({ strength: 4 }, { defense: 0 }));
+  assert.equal(result.damage, 4);
+  assert.equal(enemyTotals(result.own, null).damage, 4);
+  const defended = hit(duel({ defense: 0 }, { strength: 3 }), { isDefending: true, extra: 2 });
+  assert.equal(defended.damage, 1);
+  assert.equal(defended.own.mystlings[0].counters.damage, 1);
+  assert.equal(enemyTotals(defended.own, null).damage, 0);
+});
+
+test('Deal X: X minus Willpower, Strength und Weak zählen nicht', () => {
+  const own = changeMystling(duel({ strength: 9 }, { willpower: 1, defense: 5 }), 'm-a', 'weak', 1);
+  assert.equal(hit(own, { isDeal: true, amount: 2 }).damage, 1);
+});
+
+test('Pierce senkt Defense und Willpower, aber nie unter 0', () => {
+  const own = duel({ strength: 3 }, { defense: 2, willpower: 2 });
+  assert.equal(hit(own, { pierce: 1 }).damage, 2);
+  assert.equal(hit(own, { pierce: 9 }).damage, 3);
+  assert.equal(hit(own, { isDeal: true, amount: 3, pierce: 1 }).damage, 2);
+});
+
+test('Weak begrenzt den Angriff auf 1, ein Bonus hilft nicht', () => {
+  const own = changeMystling(duel({ strength: 3 }, { defense: 0 }), 'm-a', 'weak', 1);
+  assert.equal(hit(own, { amount: 5 }).damage, 1);
+});
+
+test('Weak vom Mitspieler am Gegner zählt beim Verteidigen', () => {
+  const own = duel({ defense: 0 }, { strength: 5 });
+  const peer = changeEnemy(adoptPeer(player('b'), own), own, 'weak', 1);
+  assert.equal(hit(own, { isDefending: true }, peer).damage, 1);
+});
+
+test('Schaden wird nie negativ', () => {
+  const own = duel({ strength: 1 }, { defense: 4 });
+  const result = hit(own);
+  assert.equal(result.damage, 0);
+  assert.deepEqual(result.own, own);
+});
+
+test('Drain heilt höchstens das Restleben des Ziels', () => {
+  let own = changeMystling(duel({}, { health: 10, willpower: 0 }), 'm-a', 'damage', 5);
+  own = changeEnemy(own, null, 'damage', 9);
+  const result = hit(own, { isDeal: true, amount: 3, isDrain: true });
+  assert.equal(enemyTotals(result.own, null).damage, 12);
+  assert.equal(result.own.mystlings[0].counters.damage, 4);
+});
+
+test('Drain des Gegners heilt den Gegner', () => {
+  const own = changeEnemy(duel({ defense: 0 }, { strength: 2 }), null, 'damage', 5);
+  const result = hit(own, { isDefending: true, isDrain: true });
+  assert.equal(enemyTotals(result.own, null).damage, 3);
+});
+
+test('Verderbnis erhöht Angriff und Verteidigung des Gegners', () => {
+  const card = { ...creature('wild'), willpower: 0, defense: 1, health: 0, strength: 2, swiftness: 0 };
+  const own = toggleCorruption(duel({ strength: 3, defense: 0 }, { defense: 1, strength: 3 }), card);
+  assert.equal(hit(own).damage, 1);
+  assert.equal(hit(own, { isDefending: true }).damage, 5);
 });

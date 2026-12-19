@@ -20,7 +20,6 @@ Gespielt wird mit zwei Handys, die ohne eigenen Server synchron bleiben.
 - Keine Kampagnenverwaltung (Silver, Essence, Items, Decks, Quests).
 - Keine vollständige Kartendatenbank. Mitgeliefert werden nur offiziell belegte
   Werte, für weitere Wesen nur die Namen.
-- Keine automatische Schadensberechnung.
 - Mehr als zwei Geräte, Login, Cloud-Speicher.
 
 **Gescheitert wäre die App**, wenn Tippen länger dauert als Plättchen legen
@@ -92,6 +91,14 @@ seine Kopie des Mitspielerstands. Konflikte entstehen so nur beim Gegner:
 Der Raumcode ist zufällig und bleibt gespeichert, damit beide Geräte nach
 Sperrbildschirm oder Neuladen automatisch zueinanderfinden. Ein dritter
 Teilnehmer wird abgewiesen.
+
+## Angriff und Verteidigung
+
+- Attack: Strength + Bonus, mit Weak höchstens 1, minus Defense.
+- Deal X: X minus Willpower.
+- Pierce senkt den Schutzwert, Drain heilt höchstens das Restleben des Ziels.
+- Reichweite, Kartentexte und Elementvorteile entscheiden die Spieler selbst.
+- Jeder rechnet nur für die eigenen Mystlings, der Gegner ist gemeinsam.
 
 ## Quests
 

@@ -143,6 +143,13 @@ article.corruption > h3 { font-size: 1.3rem; }
 #collection .row { flex-wrap: wrap; }
 #collection .row > * { flex: 1 1 40%; }
 
+.creature .hit { border-color: var(--gold); }
+dialog .toggle { border-color: var(--line); background: var(--night); }
+dialog .toggle[aria-pressed="true"] { border-color: transparent; background: var(--gold); color: #1b1405; }
+dialog .stepper b { display: block; font-size: 1.4rem; line-height: 1.1; }
+.result { padding: .6rem 0; text-align: center; font-size: 1.1rem; font-weight: 600; }
+.result .muted { font-weight: 400; }
+
 /* Freie Kartenplätze */
 .slot { display: grid; place-content: center; justify-items: center; gap: 1rem; width: 100%; min-height: 9rem; border: 2px dashed var(--line); border-radius: 1rem; background: none; font-size: 1.05rem; }
 .slot:hover { border-color: var(--gold); }
