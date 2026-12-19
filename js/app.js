@@ -1,14 +1,14 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES } from './catalog.js?v=55c09e3525';
-import { icon } from './icons.js?v=55c09e3525';
+import { ELEMENTS, NAMES } from './catalog.js?v=d773c8e911';
+import { icon } from './icons.js?v=d773c8e911';
 import {
-  KINDS, available, emptyLibrary, formatCatalog, merge, migrate, parseCatalog, parseKind, parseLibrary, put, remove, settle, uniqueId,
-} from './library.js?v=55c09e3525';
+  KINDS, available, emptyLibrary, formatCatalog, isShared, merge, migrate, parseCatalog, parseKind, parseLibrary, put, remove, setQuest, settle, uniqueId, withQuest,
+} from './library.js?v=d773c8e911';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario,
   enemyTotals, newOwn, parseOwn, remaining, startFight, toggleCorruption, zeroCounters,
-} from './state.js?v=55c09e3525';
-import { connect, newCode, parseCode } from './sync.js?v=55c09e3525';
+} from './state.js?v=d773c8e911';
+import { connect, newCode, parseCode } from './sync.js?v=d773c8e911';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const CATALOG_FILE = 'data/wesen.json';
@@ -81,6 +81,7 @@ let link = null;
 let catalog = emptyLibrary();
 
 const creatures = (kind) => available(state.library, catalog, kind);
+const party = () => creatures('mystlings').map((creature) => withQuest(state.library, creature));
 
 const save = () => {
   try {
@@ -99,8 +100,11 @@ const setOwn = (own) => {
 
 /** Geänderte Werte auch bei den Mystlings im laufenden Spiel nachziehen, Schaden bleibt. */
 const refreshInPlay = () => {
-  const known = creatures('mystlings');
-  const mystlings = state.own.mystlings.map((m) => ({ ...m, ...known.find(({ id }) => id === m.id) }));
+  const known = party();
+  const mystlings = state.own.mystlings.map((m) => {
+    const current = known.find(({ id }) => id === m.id);
+    return current ? { ...current, counters: m.counters } : m;
+  });
   if (JSON.stringify(mystlings) !== JSON.stringify(state.own.mystlings)) setOwn({ ...state.own, mystlings });
 };
 
@@ -180,7 +184,7 @@ const editCreature = (kind, existing, onSaved = () => {}, draft = {}) => {
     for (const key of STATS) data[key] = Number(data[key]);
     const others = creatures(kind).filter(({ id }) => id !== existing?.id);
     const isTaken = others.some(({ name }) => name.toLowerCase() === data.name.trim().toLowerCase());
-    const creature = parseKind(kind, { element: '', subtype: '', ...data, id: existing?.id ?? uniqueId(others, data.name) });
+    const creature = parseKind(kind, { element: '', subtype: '', ...data, exalted: existing?.exalted, id: existing?.id ?? uniqueId(others, data.name) });
     if (!creature || isTaken) {
       form.elements.name.setCustomValidity(isTaken ? 'Diesen Namen gibt es schon.' : 'Bitte Name und Werte prüfen.');
       form.reportValidity();
@@ -194,6 +198,28 @@ const editCreature = (kind, existing, onSaved = () => {}, draft = {}) => {
   openDialog(existing ? `${existing.name} bearbeiten` : `${KIND_NAMES[kind]} anlegen`, form);
 };
 
+/** Werte der Karte nach erfüllter Quest, einmal einzutragen und danach nur noch umzuschalten. */
+const questDialog = (id, onSaved = (library) => library) => {
+  const creature = creatures('mystlings').find((entry) => entry.id === id);
+  const values = creature.exalted ?? creature;
+  const form = el('form', {},
+    el('p', { className: 'muted', textContent: 'Werte der umgedrehten Karte (Seite B, Exalted). Die bisherigen Werte bleiben erhalten.' }),
+    el('div', { className: 'fields' }, ...STATS.map((key) => el('label', {}, LABELS[key], el('input', {
+      name: key, value: values[key], type: 'number', inputMode: 'numeric', required: true, min: key === 'health' ? 1 : 0, max: 999, step: 1,
+    })))),
+    el('div', { className: 'row actions' },
+      button('Abbrechen', closeDialog),
+      el('button', { type: 'submit', textContent: 'Speichern', className: 'primary' })));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const exalted = Object.fromEntries(STATS.map((key) => [key, Number(data.get(key))]));
+    closeDialog();
+    changeLibrary(onSaved(put(state.library, 'mystlings', { ...creature, exalted })));
+  };
+  openDialog(`Quest: ${creature.name}`, form);
+};
+
 // --- Spiel ----------------------------------------------------------------
 
 // Karten werden nur bei geänderter Struktur neu gebaut. Sonst würde ein eingehender
@@ -201,7 +227,7 @@ const editCreature = (kind, existing, onSaved = () => {}, draft = {}) => {
 let structure = '';
 let updaters = [];
 
-const describe = (c) => [c.element, c.subtype].filter(Boolean).join(' / ');
+const describe = (c) => [[c.element, c.subtype].filter(Boolean).join(' / '), c.isExalted && 'Exalted'].filter(Boolean).join(' · ');
 const badge = (c) => {
   const node = el('div', { className: 'badge' }, ...[c.element, c.subtype].filter((name) => ELEMENTS.includes(name)).map(icon));
   node.hidden = !node.childElementCount;
@@ -217,7 +243,7 @@ const medal = (key, isBoosted, ...content) => {
 const creatureFace = (creature, base = creature, corruptions = []) => {
   const life = el('strong');
   const caption = el('p', { className: 'caption' });
-  const card = el('article', { className: 'creature' },
+  const card = el('article', { className: `creature${creature.isExalted ? ' exalted' : ''}` },
     el('div', { className: 'face' },
       el('h3', { textContent: creature.name }), caption, badge(creature),
       el('ul', { className: 'arc' }, ...STATS.map((key) => (key === 'health'
@@ -321,7 +347,7 @@ const askEndScenario = () => confirmDialog(
 
 const chooseMystling = () => pickCreature('mystlings', 'Mystling wählen',
   'Bis zu zwei Mystlings nehmen am Szenario teil.',
-  creatures('mystlings').filter(({ id }) => !state.own.mystlings.some((m) => m.id === id)),
+  party().filter(({ id }) => !state.own.mystlings.some((m) => m.id === id)),
   (creature) => toggleInPlay(creature));
 
 const emptySlot = (text, onclick, className = '') => {
@@ -362,6 +388,21 @@ const enemyCard = ({ enemy, corruption }) => {
   return card;
 };
 
+const mystlingCard = ({ id, counters, ...creature }) => {
+  const card = creatureCard(creature,
+    () => state.own.mystlings.find((m) => m.id === id).counters,
+    (key, delta) => setOwn(changeMystling(state.own, id, key, delta)));
+  const quest = button('Quest erfüllt', () => {
+    const isKnown = creatures('mystlings').some((entry) => entry.id === id);
+    if (creature.exalted) changeLibrary(setQuest(state.library, id, !creature.isExalted));
+    else if (isKnown) questDialog(id, (library) => setQuest(library, id, true));
+    else warn(`${creature.name} ist nicht mehr in der Sammlung.`);
+  });
+  quest.setAttribute('aria-pressed', String(Boolean(creature.isExalted)));
+  card.querySelector('.controls').append(quest);
+  return card;
+};
+
 const buildGame = () => {
   updaters = [];
   const { own, peer } = state;
@@ -376,9 +417,7 @@ const buildGame = () => {
       : emptySlot('Gegner wählen', chooseEnemy, 'large')],
     ...(enemy ? [button('Neuer Kampf', chooseEnemy, 'quiet')] : [])),
     area('mine', 'Meine Mystlings', [
-      ...own.mystlings.map(({ id, ...creature }) => creatureCard(creature,
-        () => state.own.mystlings.find((m) => m.id === id).counters,
-        (key, delta) => setOwn(changeMystling(state.own, id, key, delta)))),
+      ...own.mystlings.map(mystlingCard),
       ...Array.from({ length: MAX_MYSTLINGS - own.mystlings.length }, () => emptySlot('Mystling wählen', chooseMystling)),
     ], button('Szenario beenden', askEndScenario, 'quiet')),
   ];
@@ -451,18 +490,19 @@ const renderCollection = () => {
   const entry = (kind) => (creature) => {
     const { card } = kind === 'corruptions'
       ? { card: el('article', { className: 'creature corruption' }, el('h3', { textContent: creature.name }), el('p', { textContent: effect(creature) })) }
-      : creatureFace(creature);
+      : creatureFace(kind === 'mystlings' ? withQuest(state.library, creature) : creature);
     const row = el('div', { className: 'row controls' });
     if (kind === 'mystlings') {
       const active = state.own.mystlings.find((m) => m.id === creature.id);
       const toggle = button(active ? 'Im Spiel' : 'Wählen', () => (active?.counters.damage
         ? confirmDialog(`${creature.name} aus dem Spiel nehmen?`, 'Der gespeicherte Schaden geht dabei verloren.', 'Herausnehmen', () => toggleInPlay(creature))
-        : toggleInPlay(creature)));
+        : toggleInPlay(withQuest(state.library, creature))));
       toggle.setAttribute('aria-pressed', String(Boolean(active)));
       toggle.disabled = !active && state.own.mystlings.length >= MAX_MYSTLINGS;
       row.append(toggle);
     }
     row.append(button('Bearbeiten', () => editCreature(kind, creature)));
+    if (kind === 'mystlings') row.append(button('Quest-Werte', () => questDialog(creature.id)));
     if (state.library[kind].some(({ id, deleted }) => id === creature.id && !deleted)) {
       const inRepo = catalog[kind].some(({ id }) => id === creature.id);
       row.append(button(inRepo ? 'Zurücksetzen' : 'Löschen', () => removeCreature(kind, creature, inRepo)));
@@ -514,7 +554,7 @@ const onPeer = (data) => {
 };
 
 const onEntries = (kind, entries) => {
-  if (KINDS.includes(kind)) applyLibrary(merge(state.library, parseLibrary({ [kind]: entries })));
+  if (isShared(kind)) applyLibrary(merge(state.library, parseLibrary({ [kind]: entries })));
 };
 
 const startLink = () => {

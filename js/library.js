@@ -3,16 +3,21 @@
  * eigene Einträge. Jeder Eintrag trägt eine Revision: Beim Abgleich gewinnt die höhere,
  * bei Gleichstand entscheidet der Inhalt, damit beide Geräte dasselbe wählen.
  */
-import { STATS, parseCorruption, parseCreature } from './state.js?v=55c09e3525';
+import { STATS, parseCorruption, parseCreature } from './state.js?v=d773c8e911';
 
 export const KINDS = Object.freeze(['mystlings', 'enemies', 'corruptions']);
+
+// Neben den Listen wird auch der Quest-Fortschritt geteilt. Er gehört nicht in die Repo-Liste.
+const SHARED = [...KINDS, 'quests'];
+
+export const isShared = (kind) => SHARED.includes(kind);
 
 const FIELDS = ['name', 'element', 'subtype', ...STATS];
 const MAX_ID = 60;
 
 export const parseKind = (kind, data) => (kind === 'corruptions' ? parseCorruption(data) : parseCreature(data));
 
-export const emptyLibrary = () => Object.fromEntries(KINDS.map((kind) => [kind, []]));
+export const emptyLibrary = () => Object.fromEntries(SHARED.map((kind) => [kind, []]));
 
 export const slug = (name) => name.trim().toLowerCase().replace(/\s+/g, '-');
 
@@ -27,8 +32,12 @@ export const uniqueId = (entries, name) => {
   return id;
 };
 
-const pickFields = (creature) => Object.fromEntries(FIELDS.map((key) => [key, creature[key]]));
-const fingerprint = (entry) => JSON.stringify([entry.deleted, pickFields(entry)]);
+const pickFields = (creature) => ({
+  ...Object.fromEntries(FIELDS.map((key) => [key, creature[key]])),
+  ...(creature.exalted && { exalted: creature.exalted }),
+});
+// Quest-Werte stehen vorn, damit sie gegen eine Kopie ohne sie gewinnen.
+const fingerprint = (entry) => JSON.stringify([entry.deleted, entry.exalted ?? null, pickFields(entry)]);
 const sameValues = (a, b) => JSON.stringify(pickFields(a)) === JSON.stringify(pickFields(b));
 
 const replace = (library, kind, entry) => ({
@@ -47,8 +56,19 @@ export const remove = (library, kind, id) => {
   return entry ? replace(library, kind, { ...entry, rev: entry.rev + 1, deleted: true }) : library;
 };
 
+export const setQuest = (library, id, isDone) => {
+  const rev = (library.quests.find((quest) => quest.id === id)?.rev ?? 0) + 1;
+  return replace(library, 'quests', { id, rev, deleted: !isDone });
+};
+
+/** Mystling mit den Werten, die nach dem Quest-Fortschritt gerade gelten. */
+export const withQuest = (library, creature) => (
+  creature.exalted && library.quests.some(({ id, deleted }) => id === creature.id && !deleted)
+    ? { ...creature, ...creature.exalted, isExalted: true }
+    : creature);
+
 /** Liefert dasselbe Objekt zurück, wenn sich nichts geändert hat. */
-export const merge = (library, incoming) => KINDS.reduce((result, kind) => incoming[kind].reduce((current, entry) => {
+export const merge = (library, incoming) => SHARED.reduce((result, kind) => incoming[kind].reduce((current, entry) => {
   const known = current[kind].find(({ id }) => id === entry.id);
   const wins = !known || entry.rev > known.rev
     || (entry.rev === known.rev && fingerprint(entry) > fingerprint(known));
@@ -67,8 +87,10 @@ export const available = (library, catalog, kind) => {
     .sort((a, b) => a.name.localeCompare(b.name));
 };
 
+const parseQuest = (data) => (typeof data?.id === 'string' && data.id && data.id.length <= MAX_ID ? { id: data.id } : null);
+
 export const parseEntry = (data, kind = 'enemies') => {
-  const creature = parseKind(kind, data);
+  const creature = kind === 'quests' ? parseQuest(data) : parseKind(kind, data);
   if (!creature || !Number.isSafeInteger(data.rev) || data.rev < 1 || typeof data.deleted !== 'boolean') return null;
   return { ...creature, rev: data.rev, deleted: data.deleted };
 };
@@ -76,7 +98,7 @@ export const parseEntry = (data, kind = 'enemies') => {
 const listOf = (data, kind) => (Array.isArray(data?.[kind]) ? data[kind] : []);
 
 export const parseLibrary = (data) => Object.fromEntries(
-  KINDS.map((kind) => [kind, listOf(data, kind).map((entry) => parseEntry(entry, kind)).filter(Boolean)]),
+  SHARED.map((kind) => [kind, listOf(data, kind).map((entry) => parseEntry(entry, kind)).filter(Boolean)]),
 );
 
 /** Liest die Repo-Liste. Ungültige und doppelte Einträge werden übersprungen und benannt. */
@@ -98,8 +120,9 @@ export const parseCatalog = (data) => {
 export const formatCatalog = (library, catalog) => {
   const block = (kind) => {
     const fields = kind === 'corruptions' ? ['name', ...STATS] : FIELDS;
+    const pairs = (data, keys) => keys.map((key) => `"${key}": ${JSON.stringify(data[key])}`).join(', ');
     const lines = available(library, catalog, kind)
-      .map((creature) => `    { ${fields.map((key) => `"${key}": ${JSON.stringify(creature[key])}`).join(', ')} }`);
+      .map((creature) => `    { ${pairs(creature, fields)}${creature.exalted ? `, "exalted": { ${pairs(creature.exalted, STATS)} }` : ''} }`);
     return `  "${kind}": [${lines.length ? `\n${lines.join(',\n')}\n  ` : ''}]`;
   };
   return `{\n${KINDS.map(block).join(',\n')}\n}\n`;

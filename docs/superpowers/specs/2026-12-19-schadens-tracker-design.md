@@ -93,6 +93,12 @@ Der Raumcode ist zufällig und bleibt gespeichert, damit beide Geräte nach
 Sperrbildschirm oder Neuladen automatisch zueinanderfinden. Ein dritter
 Teilnehmer wird abgewiesen.
 
+## Quests
+
+- Ein Mystling kann zusätzlich die Werte nach erfüllter Quest tragen (`exalted`).
+- Der Fortschritt bleibt über Szenarien erhalten und wird zwischen den Geräten
+  abgeglichen. Er wird nicht exportiert, weil er zur Kampagne gehört.
+
 ## Verderbnis
 
 - Corruption- und Major-Corruption-Karten liegen am Kampf, nicht am Wesen. Ihre

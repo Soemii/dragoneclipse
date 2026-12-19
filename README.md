@@ -19,7 +19,8 @@ Browser der Handys, nicht auf einem Server.
 
 `data/wesen.json` enthält alle Mystlings, Gegner und Verderbnis-Karten
 (`corruptions`, Werte sind Aufschläge), die die App mitbringt. Pro
-Zeile ein Wesen, `element` und `subtype` dürfen fehlen. Änderungen brauchen
+Zeile ein Wesen, `element` und `subtype` dürfen fehlen. Mystlings
+können unter `exalted` die fünf Werte nach erfüllter Quest tragen. Änderungen brauchen
 keinen weiteren Schritt, die App lädt die Datei bei jedem Start.
 
 Werte aus der App übernehmen: „Sammlung“, „Exportieren“, Inhalt der Datei im

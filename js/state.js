@@ -102,7 +102,17 @@ const parseStats = (data, minHealth) => {
   };
 };
 
-export const parseCreature = (data) => parseStats(data, 1);
+const parseExalted = (data) => (isObject(data) && STATS.every((key) => isInt(data[key], key === 'health' ? 1 : 0, MAX_STAT))
+  ? Object.fromEntries(STATS.map((key) => [key, data[key]]))
+  : null);
+
+/** exalted enthält die Werte nach erfüllter Quest und fehlt, solange sie unbekannt sind. */
+export const parseCreature = (data) => {
+  const creature = parseStats(data, 1);
+  if (!creature || data.exalted === undefined) return creature;
+  const exalted = parseExalted(data.exalted);
+  return exalted && { ...creature, exalted };
+};
 
 /** Verderbnis-Karten enthalten Aufschläge, daher ist auch Health 0 gültig. */
 export const parseCorruption = (data) => parseStats(data, 0);
@@ -115,7 +125,7 @@ const parseCounters = (data, signed) => {
 const parseMystling = (data) => {
   const creature = parseCreature(data);
   const counters = creature && parseCounters(data.counters, false);
-  return counters ? { ...creature, counters } : null;
+  return counters ? { ...creature, ...(data.isExalted === true && { isExalted: true }), counters } : null;
 };
 
 // Fehlt bei Ständen der Vorversion.
