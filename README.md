@@ -12,8 +12,17 @@ App: https://soemii.github.io/dragoneclipse/
 2. In „Verbinden“ auf einem Handy „Spiel starten“, mit dem anderen den QR-Code scannen.
 3. In „Spiel“ „Neuer Kampf“ tippen.
 
-Alle Daten liegen im Browser des jeweiligen Handys. Wer dort Websitedaten
-löscht, löscht auch die Sammlung.
+Die Sammlung gleicht sich zwischen verbundenen Handys ab. Alle Daten liegen im
+Browser der Handys, nicht auf einem Server.
+
+## Wesen-Liste
+
+`data/wesen.json` enthält alle Mystlings und Gegner, die die App mitbringt. Pro
+Zeile ein Wesen, `element` und `subtype` dürfen fehlen. Änderungen brauchen
+keinen weiteren Schritt, die App lädt die Datei bei jedem Start.
+
+Werte aus der App übernehmen: „Sammlung“, „Exportieren“, Inhalt der Datei im
+Repo ersetzen.
 
 ## Entwickeln
 
@@ -27,7 +36,7 @@ Bibliotheken in `vendor/`: PeerJS 1.5.5 und qrcode-generator 2.0.4, beide MIT.
 
 Schrift: Josefin Sans, SIL Open Font License.
 
-Werte in `js/catalog.js` sind von Karten abgelesen, die in den offiziellen
+Die mitgelieferten Werte in `data/wesen.json` sind von Karten abgelesen, die in den offiziellen
 Anleitungen abgebildet sind. Grafiken aus dem Spiel sind nicht enthalten.
 
 Kein Produkt von Awaken Realms.

@@ -9,7 +9,7 @@ test('alle Verweise tragen die Version des aktuellen Inhalts (sonst: npm run sta
   const contents = Object.fromEntries(FILES.map((file) => [file, readFileSync(file, 'utf8')]));
   assert.deepEqual(contents, stamp(contents));
   const local = /(?:href|src)="(?:style|js\/)[^"]*"|from '\.\/[^']*'/g;
-  const references = [contents['index.html'], contents['js/app.js']].flatMap((text) => text.match(local));
-  assert.equal(references.length, 6);
+  const references = Object.values(contents).flatMap((text) => text.match(local) ?? []);
+  assert.equal(references.length, 8);
   for (const reference of references) assert.match(reference, /\?v=[0-9a-f]{10}["']$/);
 });
