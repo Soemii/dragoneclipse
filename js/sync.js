@@ -57,6 +57,11 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
     }, RETRY_MS);
   };
 
+  const cancelRetry = () => {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  };
+
   const lost = (connection) => {
     if (stopped || connection !== active) return;
     active = null;
@@ -66,7 +71,7 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
 
   const stop = () => {
     stopped = true;
-    clearTimeout(retryTimer);
+    cancelRetry();
     clearInterval(pingTimer);
     document.removeEventListener('visibilitychange', wake);
     peer?.destroy();
@@ -88,6 +93,7 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
       if (connection !== active) {
         const previous = active;
         active = connection;
+        cancelRetry();
         previous?.close();
         onStatus('connected');
       }
@@ -97,9 +103,10 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
     if (message?.type === 'library') onEntries(message.kind, message.entries);
   };
 
-  const attach = (connection) => {
+  // Meldungen eines bereits ersetzten Versuchs (owner) dürfen keinen Neuaufbau mehr auslösen.
+  const attach = (connection, owner) => {
     const timeout = setTimeout(() => {
-      if (connection === active) return;
+      if (connection === active || owner !== peer) return;
       connection.close();
       if (!isHost) retry();
     }, CONNECT_MS);
@@ -107,9 +114,12 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
       sendState(connection);
       sendLibrary(connection);
     });
-    connection.on('data', (message) => receive(connection, message));
+    connection.on('data', (message) => {
+      if (owner === peer) receive(connection, message);
+    });
     connection.on('close', () => {
       clearTimeout(timeout);
+      if (owner !== peer) return;
       if (connection === active) lost(connection);
       else if (!isHost && !active) retry();
     });
@@ -118,6 +128,7 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
 
   const open = () => {
     if (stopped) return;
+    cancelRetry();
     const old = peer;
     peer = null;
     active = null;
@@ -129,10 +140,10 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onS
     current.on('open', () => {
       if (current !== peer) return;
       if (isHost) onStatus(active ? 'connected' : 'waiting');
-      else if (!active) attach(current.connect(PREFIX + code, { serialization: 'json', reliable: true }));
+      else if (!active) attach(current.connect(PREFIX + code, { serialization: 'json', reliable: true }), current);
     });
     current.on('connection', (connection) => {
-      if (isHost) attach(connection);
+      if (isHost) attach(connection, current);
       else connection.close();
     });
     // Vermittler weg: bestehende Direktverbindung behalten, nur die Anmeldung erneuern.
