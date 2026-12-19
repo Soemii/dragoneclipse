@@ -20,6 +20,7 @@ löscht, löscht auch die Sammlung.
 ```bash
 npm start   # http://localhost:8080
 npm test
+npm run stamp   # nach jeder Änderung an CSS oder JS
 ```
 
 Bibliotheken in `vendor/`: PeerJS 1.5.5 und qrcode-generator 2.0.4, beide MIT.

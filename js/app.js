@@ -1,11 +1,11 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES, PRESETS } from './catalog.js';
-import { icon } from './icons.js';
+import { ELEMENTS, NAMES, PRESETS } from './catalog.js?v=af729cd11a';
+import { icon } from './icons.js?v=af729cd11a';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, endScenario, enemyTotals,
   newOwn, parseCreature, parseOwn, remaining, startFight, zeroCounters,
-} from './state.js';
-import { connect, newCode, parseCode } from './sync.js';
+} from './state.js?v=af729cd11a';
+import { connect, newCode, parseCode } from './sync.js?v=af729cd11a';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const LABELS = {
