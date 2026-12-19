@@ -1,0 +1,461 @@
+import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
+import {
+  LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, endScenario, enemyTotals,
+  newOwn, parseCreature, parseOwn, remaining, startFight, zeroCounters,
+} from './state.js';
+import { connect, newCode, parseCode } from './sync.js';
+
+const STORAGE_KEY = 'dragoneclipse-tracker';
+const LABELS = {
+  willpower: 'Willpower', defense: 'Defense', health: 'Health', strength: 'Strength', swiftness: 'Swiftness',
+  power: 'Power', burn: 'Burn', slow: 'Slow', weak: 'Weak', silence: 'Silence',
+};
+const STATUS = {
+  off: 'Nicht verbunden. Du kannst auch allein spielen.',
+  connecting: 'Verbindung wird aufgebaut …',
+  waiting: 'Warte auf Mitspieler …',
+  connected: '● Verbunden',
+  rejected: 'Abgewiesen: Im Raum ist schon ein anderer Mitspieler.',
+};
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const button = (text, onclick, className = '') => el('button', { type: 'button', textContent: text, onclick, className });
+
+const warn = (text) => {
+  $('warning').textContent = text;
+  $('warning').hidden = !text;
+};
+
+// --- Speicher -------------------------------------------------------------
+
+const parseList = (list) => (Array.isArray(list) ? list.map(parseCreature).filter(Boolean) : []);
+const parseRoom = (room) => {
+  const code = typeof room?.code === 'string' ? parseCode(room.code) : null;
+  if (!code || !['host', 'guest'].includes(room.role)) return null;
+  return { role: room.role, code, partnerId: typeof room.partnerId === 'string' ? room.partnerId : null };
+};
+const load = () => {
+  let raw = null;
+  let data = null;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY);
+    data = JSON.parse(raw);
+  } catch {
+    warn('Gespeicherte Daten sind nicht lesbar.');
+  }
+  const own = parseOwn(data?.own);
+  if (raw && !own) {
+    warn('Spielstand war beschädigt und wurde neu begonnen.');
+    try {
+      localStorage.setItem(`${STORAGE_KEY}-defekt`, raw);
+    } catch {
+      warn('Spielstand war beschädigt. Sicherung nicht möglich.');
+    }
+  }
+  return {
+    own: own ?? newOwn(crypto.randomUUID()),
+    peer: parseOwn(data?.peer),
+    mystlings: parseList(data?.mystlings),
+    enemies: parseList(data?.enemies),
+    room: parseRoom(data?.room),
+  };
+};
+
+const state = load();
+let status = 'off';
+let link = null;
+
+const save = () => {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    warn('Speichern fehlgeschlagen. Beim Schließen gehen Änderungen verloren.');
+  }
+};
+
+const setOwn = (own) => {
+  state.own = own;
+  save();
+  link?.send();
+  renderGame();
+};
+
+// --- Dialoge --------------------------------------------------------------
+
+const openDialog = (title, ...content) => {
+  $('dialog').replaceChildren(el('h3', { textContent: title }), ...content);
+  $('dialog').showModal();
+};
+const closeDialog = () => $('dialog').close();
+
+const confirmDialog = (title, text, action, onConfirm) => openDialog(
+  title,
+  el('p', { textContent: text }),
+  el('div', { className: 'row actions' },
+    button('Abbrechen', closeDialog),
+    button(action, () => { closeDialog(); onConfirm(); }, 'primary')),
+);
+
+const editCreature = (kind, existing, onSaved = () => {}) => {
+  const input = (key, label, props) => el('label', {}, label, el('input', {
+    name: key, value: existing?.[key] ?? '', autocomplete: 'off', ...props,
+  }));
+  const form = el('form', {},
+    input('name', 'Name', { required: true, maxLength: 60 }),
+    el('div', { className: 'fields' },
+      input('element', 'Element', { maxLength: 60 }),
+      input('subtype', 'Zweitelement (optional)', { maxLength: 60 }),
+      ...STATS.map((key) => input(key, LABELS[key], {
+        type: 'number', inputMode: 'numeric', required: true, min: key === 'health' ? 1 : 0, max: 999, step: 1,
+      }))),
+    el('div', { className: 'row actions' },
+      button('Abbrechen', closeDialog),
+      el('button', { type: 'submit', textContent: 'Speichern', className: 'primary' })));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    for (const key of STATS) data[key] = Number(data[key]);
+    const creature = parseCreature({ ...data, id: existing?.id ?? crypto.randomUUID() });
+    if (!creature) {
+      form.elements.name.setCustomValidity('Bitte Name und Werte prüfen.');
+      form.reportValidity();
+      form.elements.name.oninput = () => form.elements.name.setCustomValidity('');
+      return;
+    }
+    state[kind] = existing
+      ? state[kind].map((entry) => (entry.id === creature.id ? creature : entry))
+      : [...state[kind], creature];
+    closeDialog();
+    if (kind === 'mystlings') {
+      setOwn({ ...state.own, mystlings: state.own.mystlings.map((m) => (m.id === creature.id ? { ...m, ...creature } : m)) });
+    } else save();
+    renderCollection();
+    onSaved(creature);
+  };
+  openDialog(existing ? `${existing.name} bearbeiten` : `${kind === 'mystlings' ? 'Mystling' : 'Gegner'} anlegen`, form);
+};
+
+// --- Spiel ----------------------------------------------------------------
+
+// Karten werden nur bei geänderter Struktur neu gebaut. Sonst würde ein eingehender
+// Stand des Mitspielers die Taste ersetzen, auf der gerade ein Finger liegt.
+let structure = '';
+let updaters = [];
+
+const describe = (c) => [c.element, c.subtype].filter(Boolean).join(' / ');
+const statLine = (c) => STATS.filter((key) => key !== 'health').map((key) => `${LABELS[key]} ${c[key]}`).join(' · ');
+
+const creatureCard = (creature, getCounters, change) => {
+  const life = el('strong');
+  const note = el('span');
+  const card = el('article', { className: 'card' },
+    el('div', { className: 'head' },
+      el('div', {}, el('h3', { textContent: creature.name }), el('span', { className: 'muted', textContent: describe(creature) })),
+      el('p', { className: 'life' }, life, ` / ${creature.health}`, el('br'), note)),
+    el('p', { className: 'muted', textContent: statLine(creature) }));
+  updaters.push(() => {
+    const { damage } = getCounters();
+    const defeated = damage >= creature.health;
+    life.textContent = remaining(creature, damage);
+    note.textContent = defeated ? 'Besiegt' : 'Leben';
+    card.classList.toggle('defeated', defeated);
+  });
+
+  if (!change) {
+    const summary = el('p');
+    card.append(summary);
+    updaters.push(() => {
+      const counters = getCounters();
+      const active = ['power', 'burn'].filter((key) => counters[key]).map((key) => `${LABELS[key]} ${counters[key]}`)
+        .concat(['slow', 'weak', 'silence'].filter((key) => counters[key]).map((key) => LABELS[key]));
+      summary.textContent = [`Schaden ${counters.damage}`, ...active].join(' · ');
+    });
+    return card;
+  }
+
+  const step = (key, delta, className) => {
+    const node = button(delta > 0 ? `+${delta}` : `−${-delta}`, () => change(key, delta), className);
+    node.setAttribute('aria-label', `${creature.name}: ${LABELS[key] ?? 'Schaden'} ${delta > 0 ? '+' : '−'}${Math.abs(delta)}`);
+    updaters.push(() => {
+      const value = getCounters()[key];
+      node.disabled = delta > 0 ? value >= LIMITS[key] : value <= 0;
+    });
+    return node;
+  };
+  const damage = el('b');
+  updaters.push(() => { damage.textContent = getCounters().damage; });
+  const stepper = (key) => {
+    const output = el('output');
+    updaters.push(() => { output.textContent = `${LABELS[key]} ${getCounters()[key]}`; });
+    return el('div', { className: 'stepper' }, step(key, -1), output, step(key, 1));
+  };
+  const toggle = (key) => {
+    const node = button(LABELS[key], () => change(key, getCounters()[key] ? -1 : 1));
+    updaters.push(() => node.setAttribute('aria-pressed', String(Boolean(getCounters()[key]))));
+    return node;
+  };
+  card.append(
+    el('div', { className: 'damage' },
+      step('damage', -5, 'heal'), step('damage', -1, 'heal'),
+      el('output', {}, 'Schaden', damage),
+      step('damage', 1, 'hurt'), step('damage', 5, 'hurt')),
+    el('div', { className: 'row' }, stepper('power'), stepper('burn')),
+    el('div', { className: 'row' }, ...['slow', 'weak', 'silence'].map(toggle)));
+  return card;
+};
+
+const chooseEnemy = () => {
+  const begin = (enemy) => {
+    closeDialog();
+    setOwn(startFight(state.own, enemy, crypto.randomUUID()));
+  };
+  openDialog('Neuer Kampf',
+    el('p', { className: 'muted', textContent: 'Schaden deiner Mystlings bleibt. Power und Conditions werden bei beiden Spielern auf 0 gesetzt.' }),
+    el('div', { className: 'stack' },
+      ...state.enemies.map((enemy) => button(`${enemy.name} (Health ${enemy.health})`, () => begin(enemy))),
+      button('Neuen Gegner anlegen', () => { closeDialog(); editCreature('enemies', null, begin); }, 'primary'),
+      button('Abbrechen', closeDialog)));
+};
+
+const askEndScenario = () => confirmDialog(
+  'Szenario beenden?',
+  'Deine Mystlings werden vollständig geheilt und der Kampf endet. Dein Mitspieler beendet das Szenario für seine Mystlings selbst.',
+  'Beenden',
+  () => setOwn(endScenario(state.own, crypto.randomUUID())),
+);
+
+const buildGame = () => {
+  updaters = [];
+  const { own, peer } = state;
+  const nodes = [el('h2', { textContent: 'Gegner' })];
+  nodes.push(own.fight.enemy
+    ? creatureCard(own.fight.enemy, () => enemyTotals(state.own, state.peer),
+      (key, delta) => setOwn(changeEnemy(state.own, state.peer, key, delta)))
+    : el('p', { className: 'muted', textContent: 'Kein Kampf aktiv.' }));
+  nodes.push(el('h2', { textContent: 'Meine Mystlings' }));
+  nodes.push(...own.mystlings.map(({ id, ...creature }) => creatureCard(creature,
+    () => state.own.mystlings.find((m) => m.id === id).counters,
+    (key, delta) => setOwn(changeMystling(state.own, id, key, delta)))));
+  if (!own.mystlings.length) nodes.push(button('Mystlings auswählen', () => show('collection'), 'primary'));
+  if (peer) {
+    nodes.push(el('h2', { textContent: 'Mitspieler' }));
+    nodes.push(...peer.mystlings.map(({ id, ...creature }) => creatureCard(creature,
+      () => state.peer.mystlings.find((m) => m.id === id).counters)));
+    if (!peer.mystlings.length) nodes.push(el('p', { className: 'muted', textContent: 'Noch keine Mystlings gewählt.' }));
+  }
+  nodes.push(el('div', { className: 'row actions' },
+    button('Neuer Kampf', chooseEnemy, 'primary'), button('Szenario beenden', askEndScenario)));
+  $('game').replaceChildren(...nodes);
+};
+
+const renderGame = () => {
+  const withoutCounters = (player) => player && player.mystlings.map(({ counters, ...creature }) => creature);
+  const next = JSON.stringify([state.own.fight, withoutCounters(state.own), withoutCounters(state.peer)]);
+  if (next !== structure) {
+    structure = next;
+    buildGame();
+  }
+  updaters.forEach((update) => update());
+};
+
+// --- Sammlung -------------------------------------------------------------
+
+const toggleInPlay = (creature) => {
+  const { mystlings } = state.own;
+  const isActive = mystlings.some((m) => m.id === creature.id);
+  setOwn({
+    ...state.own,
+    mystlings: isActive
+      ? mystlings.filter((m) => m.id !== creature.id)
+      : [...mystlings, { ...creature, counters: zeroCounters() }],
+  });
+  renderCollection();
+};
+
+const removeCreature = (kind, creature) => confirmDialog(`${creature.name} löschen?`, 'Das lässt sich nicht rückgängig machen.', 'Löschen', () => {
+  state[kind] = state[kind].filter((entry) => entry.id !== creature.id);
+  if (kind === 'mystlings') setOwn({ ...state.own, mystlings: state.own.mystlings.filter((m) => m.id !== creature.id) });
+  else save();
+  renderCollection();
+});
+
+const renderCollection = () => {
+  const entry = (kind) => (creature) => {
+    const card = el('article', { className: 'card' },
+      el('h3', { textContent: creature.name }),
+      el('p', { className: 'muted', textContent: [describe(creature), `Health ${creature.health}`, statLine(creature)].filter(Boolean).join(' · ') }));
+    const row = el('div', { className: 'row' });
+    if (kind === 'mystlings') {
+      const active = state.own.mystlings.find((m) => m.id === creature.id);
+      const toggle = button(active ? 'Im Spiel' : 'Wählen', () => (active?.counters.damage
+        ? confirmDialog(`${creature.name} aus dem Spiel nehmen?`, 'Der gespeicherte Schaden geht dabei verloren.', 'Herausnehmen', () => toggleInPlay(creature))
+        : toggleInPlay(creature)));
+      toggle.setAttribute('aria-pressed', String(Boolean(active)));
+      toggle.disabled = !active && state.own.mystlings.length >= MAX_MYSTLINGS;
+      row.append(toggle);
+    }
+    row.append(button('Bearbeiten', () => editCreature(kind, creature)), button('Löschen', () => removeCreature(kind, creature)));
+    card.append(row);
+    return card;
+  };
+  $('collection').replaceChildren(
+    el('h2', { textContent: `Mystlings (${state.own.mystlings.length} von ${MAX_MYSTLINGS} im Spiel)` }),
+    ...state.mystlings.map(entry('mystlings')),
+    button('Mystling anlegen', () => editCreature('mystlings'), 'primary'),
+    el('h2', { textContent: 'Gegner' }),
+    ...state.enemies.map(entry('enemies')),
+    button('Gegner anlegen', () => editCreature('enemies'), 'primary'));
+};
+
+// --- Verbindung -----------------------------------------------------------
+
+const setStatus = (next) => {
+  status = next;
+  $('status').textContent = STATUS[status];
+  $('status').dataset.status = status;
+};
+
+const onPeer = (data) => {
+  const peer = parseOwn(data);
+  if (!peer) return Boolean(state.peer && state.room?.partnerId);
+  const expected = state.room.partnerId;
+  if (peer.playerId === state.own.playerId || (expected && expected !== peer.playerId)) return false;
+  state.room.partnerId = peer.playerId;
+  state.peer = peer;
+  const own = adoptPeer(state.own, peer);
+  if (own !== state.own) setOwn(own);
+  else {
+    save();
+    renderGame();
+  }
+  return true;
+};
+
+const startLink = () => {
+  link?.close();
+  link = null;
+  if (!state.room) return setStatus('off');
+  if (!window.Peer) {
+    warn('Verbindungsmodul konnte nicht geladen werden. Bitte Seite neu laden.');
+    return setStatus('off');
+  }
+  link = connect({ ...state.room, getOwn: () => state.own, onPeer, onStatus: setStatus });
+};
+
+const enterRoom = (room) => {
+  state.room = room;
+  state.peer = null;
+  save();
+  startLink();
+  renderGame();
+  renderLink();
+};
+
+const drawQr = (text) => {
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  const margin = 4;
+  const scale = 8;
+  const count = qr.getModuleCount();
+  const size = (count + 2 * margin) * scale;
+  const canvas = el('canvas', { width: size, height: size });
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', 'QR-Code zum Beitreten');
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, size, size);
+  context.fillStyle = '#000';
+  for (let row = 0; row < count; row += 1) {
+    for (let column = 0; column < count; column += 1) {
+      if (qr.isDark(row, column)) context.fillRect((column + margin) * scale, (row + margin) * scale, scale, scale);
+    }
+  }
+  return canvas;
+};
+
+const renderLink = () => {
+  const { room } = state;
+  if (room) {
+    const url = `${location.origin}${location.pathname}#join=${room.code}`;
+    $('link').replaceChildren(
+      el('h2', { textContent: room.role === 'host' ? 'Mitspieler einladen' : 'Beigetreten' }),
+      ...(room.role === 'host' ? [
+        el('p', { textContent: 'Mit der Kamera-App des anderen Handys scannen oder den Code dort eintippen.' }),
+        drawQr(url),
+      ] : []),
+      el('p', { className: 'code', textContent: room.code }),
+      el('div', { className: 'stack' },
+        button('Verbindung neu aufbauen', startLink),
+        button('Raum verlassen', () => confirmDialog('Raum verlassen?', 'Deine eigenen Werte bleiben. Gegnerwerte vom Mitspieler fallen weg.', 'Verlassen', () => enterRoom(null)))));
+    return;
+  }
+  const input = el('input', { name: 'code', required: true, autocomplete: 'off', autocapitalize: 'characters', spellcheck: false });
+  const form = el('form', { className: 'stack' }, el('label', {}, 'Code vom anderen Handy', input), el('button', { type: 'submit', textContent: 'Beitreten' }));
+  input.oninput = () => input.setCustomValidity('');
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const code = parseCode(input.value);
+    if (code) enterRoom({ role: 'guest', code, partnerId: null });
+    else {
+      input.setCustomValidity('Der Code hat 8 Zeichen.');
+      form.reportValidity();
+    }
+  };
+  $('link').replaceChildren(
+    el('h2', { textContent: 'Zu zweit spielen' }),
+    el('p', { textContent: 'Ein Handy startet, das andere scannt den QR-Code.' }),
+    el('div', { className: 'stack' }, button('Spiel starten', () => enterRoom({ role: 'host', code: newCode(), partnerId: null }), 'primary')),
+    form,
+    el('p', { className: 'muted', textContent: 'Werte laufen direkt zwischen den Handys. PeerJS und ein Google-STUN-Dienst helfen beim Aufbau und sehen dabei eure IP-Adressen.' }));
+};
+
+const joinFromHash = () => {
+  const match = location.hash.match(/^#join=(.+)$/);
+  if (!match) return;
+  const code = parseCode(match[1]);
+  history.replaceState(null, '', location.pathname);
+  if (!code) warn('Der Einladungslink ist ungültig.');
+  else if (state.room?.code !== code) enterRoom({ role: 'guest', code, partnerId: null });
+};
+
+// --- Start ----------------------------------------------------------------
+
+const show = (view) => {
+  for (const tab of document.querySelectorAll('[data-view]')) {
+    const isCurrent = tab.dataset.view === view;
+    $(tab.dataset.view).hidden = !isCurrent;
+    if (isCurrent) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+};
+
+let wakeLock = null;
+const keepAwake = async () => {
+  if (!navigator.wakeLock || document.visibilityState !== 'visible' || (wakeLock && !wakeLock.released)) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+  } catch (error) {
+    console.info('Bildschirm kann nicht wach gehalten werden:', error.message);
+  }
+};
+
+for (const tab of document.querySelectorAll('[data-view]')) tab.onclick = () => show(tab.dataset.view);
+document.addEventListener('click', keepAwake);
+document.addEventListener('visibilitychange', keepAwake);
+window.addEventListener('hashchange', joinFromHash);
+
+save();
+setStatus('off');
+show('game');
+renderGame();
+renderCollection();
+renderLink();
+const roomBefore = state.room;
+joinFromHash();
+if (state.room && state.room === roomBefore) startLink();
