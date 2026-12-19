@@ -137,6 +137,12 @@ article.corruption > h3 { font-size: 1.3rem; }
 .choice.corruption[aria-pressed="true"] .muted { color: #ffdce9; }
 .choice.corruption .muted { margin: 0; white-space: normal; }
 
+.exalted .value { box-shadow: 0 0 0 2px var(--gold); }
+.exalted .medal.health .value { box-shadow: none; }
+.exalted .face { box-shadow: inset 0 .35rem var(--gold); }
+#collection .row { flex-wrap: wrap; }
+#collection .row > * { flex: 1 1 40%; }
+
 /* Freie Kartenplätze */
 .slot { display: grid; place-content: center; justify-items: center; gap: 1rem; width: 100%; min-height: 9rem; border: 2px dashed var(--line); border-radius: 1rem; background: none; font-size: 1.05rem; }
 .slot:hover { border-color: var(--gold); }

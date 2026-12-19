@@ -174,3 +174,12 @@ test('Stand ohne Verderbnis aus der Vorversion bleibt gültig, kaputte wird verw
     assert.equal(parseOwn({ ...a, fight: { ...a.fight, corruption: bad } }), null);
   }
 });
+
+test('Quest-Werte im Spiel überstehen JSON, ungültige werden verworfen', () => {
+  const base = player('a');
+  const exalted = { willpower: 0, defense: 1, health: 28, strength: 3, swiftness: 3 };
+  const [m] = base.mystlings;
+  const own = { ...base, mystlings: [{ ...m, ...exalted, exalted, isExalted: true }] };
+  assert.deepEqual(parseOwn(JSON.parse(JSON.stringify(own))), own);
+  for (const bad of ['x', {}, { ...exalted, health: 0 }]) assert.equal(parseCreature({ ...creature('x'), exalted: bad }), null);
+});

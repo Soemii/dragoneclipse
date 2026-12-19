@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   available, emptyLibrary, formatCatalog, merge, migrate, parseCatalog, parseEntry, parseLibrary,
-  put, remove, settle, slug, uniqueId,
+  put, remove, setQuest, settle, slug, uniqueId, withQuest,
 } from '../js/library.js';
 
 const creature = (name, over = {}) => ({
@@ -96,7 +96,7 @@ test('fremde Einträge werden geprüft', () => {
   for (const bad of [null, {}, { ...entry, rev: 0 }, { ...entry, rev: 1.5 }, { ...entry, deleted: 'ja' }, { ...entry, health: -1 }]) {
     assert.equal(parseEntry(bad), null);
   }
-  assert.deepEqual(parseLibrary({ enemies: [entry, null] }), { mystlings: [], enemies: [entry], corruptions: [] });
+  assert.deepEqual(parseLibrary({ enemies: [entry, null] }), { ...emptyLibrary(), enemies: [entry] });
 });
 
 test('lange Namen ergeben gültige, eindeutige IDs', () => {
@@ -113,4 +113,51 @@ test('Verderbnis darf Health 0 haben und wird ohne Element exportiert', () => {
   const text = formatCatalog(library, catalog());
   assert.ok(!text.includes('element'));
   assert.deepEqual(parseCatalog(JSON.parse(text)).lists.corruptions, [card]);
+});
+
+const exalted = { willpower: 0, defense: 1, health: 28, strength: 3, swiftness: 3 };
+
+test('erfüllte Quest ersetzt die Werte, zurückgenommen gelten wieder die alten', () => {
+  const lumi = creature('Luminesca', { exalted });
+  let library = put(emptyLibrary(), 'mystlings', lumi);
+  assert.equal(withQuest(library, lumi), lumi);
+  library = setQuest(library, lumi.id, true);
+  assert.deepEqual(withQuest(library, lumi), { ...lumi, ...exalted, isExalted: true });
+  assert.equal(withQuest(setQuest(library, lumi.id, false), lumi), lumi);
+});
+
+test('erfüllte Quest ohne Quest-Werte ändert nichts', () => {
+  const bolb = creature('Bolb');
+  assert.equal(withQuest(setQuest(emptyLibrary(), bolb.id, true), bolb), bolb);
+});
+
+test('Quest-Fortschritt gleicht sich ab, ein alter Stand setzt ihn nicht zurück', () => {
+  const done = setQuest(emptyLibrary(), 'bolb', true);
+  const undone = setQuest(done, 'bolb', false);
+  assert.deepEqual(merge(emptyLibrary(), parseLibrary(JSON.parse(JSON.stringify(done)))), done);
+  assert.equal(merge(undone, done), undone);
+  assert.deepEqual(merge(done, undone), undone);
+});
+
+test('Quest-Werte werden exportiert, der Fortschritt nicht', () => {
+  const lumi = creature('Luminesca', { exalted });
+  const library = setQuest(put(emptyLibrary(), 'mystlings', lumi), lumi.id, true);
+  const text = formatCatalog(library, catalog());
+  const { lists, problems } = parseCatalog(JSON.parse(text));
+  assert.deepEqual([lists.mystlings, problems], [[lumi], []]);
+  assert.ok(!text.includes('quests') && !text.includes('isExalted'));
+  const settled = settle(library, lists);
+  assert.equal(withQuest(settled, available(settled, lists, 'mystlings')[0]).health, 28);
+});
+
+test('geänderte Quest-Werte gelten als Abweichung vom Repo', () => {
+  const library = put(emptyLibrary(), 'mystlings', creature('Luminesca', { exalted }));
+  assert.equal(settle(library, { ...catalog(), mystlings: [creature('Luminesca')] }), library);
+});
+
+test('bei gleicher Revision bleiben Quest-Werte gegenüber einer Kopie ohne sie erhalten', () => {
+  const full = put(emptyLibrary(), 'mystlings', creature('Luminesca', { exalted }));
+  const stripped = put(emptyLibrary(), 'mystlings', creature('Luminesca'));
+  assert.equal(merge(full, stripped), full);
+  assert.deepEqual(merge(stripped, full), full);
 });
