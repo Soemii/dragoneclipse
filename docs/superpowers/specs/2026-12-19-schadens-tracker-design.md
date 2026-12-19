@@ -93,6 +93,14 @@ Der Raumcode ist zufällig und bleibt gespeichert, damit beide Geräte nach
 Sperrbildschirm oder Neuladen automatisch zueinanderfinden. Ein dritter
 Teilnehmer wird abgewiesen.
 
+## Gemeinsame Sammlung
+
+- `data/wesen.json` im Repo ist die Grundlage, eigene Einträge liegen darüber.
+- Eigene Einträge gleichen sich zwischen den Geräten ab. Die höhere Revision
+  gewinnt, Gelöschtes bleibt als Markierung erhalten.
+- Der Export hat dasselbe Format wie die Repo-Datei. Steht ein eigener Eintrag
+  wortgleich im Repo, gilt ab dann die Repo-Liste samt späteren Korrekturen.
+
 ## Technik
 
 - Statisches HTML, CSS und JavaScript-Module, ohne Framework und Build-Schritt.

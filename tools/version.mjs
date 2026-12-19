@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export const FILES = ['index.html', 'style.css', 'js/app.js', 'js/catalog.js', 'js/icons.js', 'js/state.js', 'js/sync.js'];
+export const FILES = ['index.html', 'style.css', 'js/app.js', 'js/catalog.js', 'js/icons.js', 'js/library.js', 'js/state.js', 'js/sync.js'];
 const REFERENCE = /((?:href|src)="(?:style\.css|js\/[\w-]+\.js)|from '\.\/[\w-]+\.js)(?:\?v=[0-9a-f]+)?(["'])/g;
 
 export const stamp = (contents) => {

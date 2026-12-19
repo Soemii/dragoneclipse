@@ -1,13 +1,18 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES, PRESETS } from './catalog.js?v=b7af928c10';
-import { icon } from './icons.js?v=b7af928c10';
+import { ELEMENTS, NAMES } from './catalog.js?v=329d4a17c1';
+import { icon } from './icons.js?v=329d4a17c1';
+import {
+  KINDS, available, emptyLibrary, formatCatalog, merge, migrate, parseCatalog, parseLibrary, put, remove, settle, uniqueId,
+} from './library.js?v=329d4a17c1';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, endScenario, enemyTotals,
   newOwn, parseCreature, parseOwn, remaining, startFight, zeroCounters,
-} from './state.js?v=b7af928c10';
-import { connect, newCode, parseCode } from './sync.js?v=b7af928c10';
+} from './state.js?v=329d4a17c1';
+import { connect, newCode, parseCode } from './sync.js?v=329d4a17c1';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
+const CATALOG_FILE = 'data/wesen.json';
+const CATALOG_EDIT_URL = `https://github.com/Soemii/dragoneclipse/edit/main/${CATALOG_FILE}`;
 const LABELS = {
   willpower: 'Willpower', defense: 'Defense', health: 'Health', strength: 'Strength', swiftness: 'Swiftness',
   power: 'Power', burn: 'Burn', slow: 'Slow', weak: 'Weak', silence: 'Silence',
@@ -35,7 +40,6 @@ const warn = (text) => {
 
 // --- Speicher -------------------------------------------------------------
 
-const parseList = (list) => (Array.isArray(list) ? list.map(parseCreature).filter(Boolean) : []);
 const parseRoom = (room) => {
   const code = typeof room?.code === 'string' ? parseCode(room.code) : null;
   if (!code || !['host', 'guest'].includes(room.role)) return null;
@@ -59,11 +63,13 @@ const load = () => {
       warn('Spielstand war beschädigt. Sicherung nicht möglich.');
     }
   }
+  const { library, ids } = data?.library ? { library: parseLibrary(data.library), ids: new Map() } : migrate(data);
   return {
-    own: own ?? newOwn(crypto.randomUUID()),
+    own: own
+      ? { ...own, mystlings: own.mystlings.map((m) => ({ ...m, id: ids.get(m.id) ?? m.id })) }
+      : newOwn(crypto.randomUUID()),
     peer: parseOwn(data?.peer),
-    mystlings: parseList(data?.mystlings),
-    enemies: parseList(data?.enemies),
+    library,
     room: parseRoom(data?.room),
   };
 };
@@ -71,6 +77,9 @@ const load = () => {
 const state = load();
 let status = 'off';
 let link = null;
+let catalog = emptyLibrary();
+
+const creatures = (kind) => available(state.library, catalog, kind);
 
 const save = () => {
   try {
@@ -85,6 +94,44 @@ const setOwn = (own) => {
   save();
   link?.send();
   renderGame();
+};
+
+/** Geänderte Werte auch bei den Mystlings im laufenden Spiel nachziehen, Schaden bleibt. */
+const refreshInPlay = () => {
+  const known = creatures('mystlings');
+  const mystlings = state.own.mystlings.map((m) => ({ ...m, ...known.find(({ id }) => id === m.id) }));
+  if (JSON.stringify(mystlings) !== JSON.stringify(state.own.mystlings)) setOwn({ ...state.own, mystlings });
+};
+
+const applyLibrary = (library) => {
+  if (library === state.library) return;
+  state.library = library;
+  save();
+  refreshInPlay();
+  renderCollection();
+};
+
+const changeLibrary = (library) => {
+  if (library === state.library) return;
+  applyLibrary(library);
+  link?.sendLibrary();
+};
+
+/** Lädt die Liste aus dem Repo. "no-cache" fragt immer nach, ob es eine neuere gibt. */
+const loadCatalog = async () => {
+  try {
+    const response = await fetch(CATALOG_FILE, { cache: 'no-cache' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { lists, problems } = parseCatalog(await response.json());
+    catalog = lists;
+    if (problems.length) warn(`Fehlerhafte oder doppelte Einträge in ${CATALOG_FILE}: ${problems.join(', ')}`);
+    changeLibrary(settle(state.library, catalog));
+    refreshInPlay();
+    renderCollection();
+  } catch (error) {
+    console.info('Repo-Liste nicht geladen:', error.message);
+    if (!KINDS.some((kind) => catalog[kind].length)) warn('Die Wesen-Liste konnte nicht geladen werden. Eigene Wesen sind weiter da.');
+  }
 };
 
 // --- Dialoge --------------------------------------------------------------
@@ -130,21 +177,17 @@ const editCreature = (kind, existing, onSaved = () => {}, draft = {}) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(form));
     for (const key of STATS) data[key] = Number(data[key]);
-    const creature = parseCreature({ ...data, id: existing?.id ?? crypto.randomUUID() });
-    if (!creature) {
-      form.elements.name.setCustomValidity('Bitte Name und Werte prüfen.');
+    const others = creatures(kind).filter(({ id }) => id !== existing?.id);
+    const isTaken = others.some(({ name }) => name.toLowerCase() === data.name.trim().toLowerCase());
+    const creature = parseCreature({ ...data, id: existing?.id ?? uniqueId(others, data.name) });
+    if (!creature || isTaken) {
+      form.elements.name.setCustomValidity(isTaken ? 'Diesen Namen gibt es schon.' : 'Bitte Name und Werte prüfen.');
       form.reportValidity();
       form.elements.name.oninput = () => form.elements.name.setCustomValidity('');
       return;
     }
-    state[kind] = existing
-      ? state[kind].map((entry) => (entry.id === creature.id ? creature : entry))
-      : [...state[kind], creature];
     closeDialog();
-    if (kind === 'mystlings') {
-      setOwn({ ...state.own, mystlings: state.own.mystlings.map((m) => (m.id === creature.id ? { ...m, ...creature } : m)) });
-    } else save();
-    renderCollection();
+    changeLibrary(put(state.library, kind, creature));
     onSaved(creature);
   };
   openDialog(existing ? `${existing.name} bearbeiten` : `${kind === 'mystlings' ? 'Mystling' : 'Gegner'} anlegen`, form);
@@ -238,22 +281,15 @@ const creatureCard = (creature, getCounters, change) => {
   return card;
 };
 
-/** Auswahl aus eigener Sammlung, fertigen Vorlagen und Namen, deren Werte noch fehlen. */
+/** Auswahl aus der Sammlung und Namen, deren Werte noch fehlen. */
 const pickCreature = (kind, title, hint, owned, onPick) => {
-  const isNew = ({ name }) => !state[kind].some((entry) => entry.name.toLowerCase() === name.toLowerCase());
+  const isNew = ({ name }) => !creatures(kind).some((entry) => entry.name.toLowerCase() === name.toLowerCase());
   const choice = (creature, onclick) => {
     const node = button('', onclick, 'choice');
     node.dataset.element = creature.element;
     node.append(badge(creature), el('span', { textContent: creature.name }),
       ...(creature.health ? [el('span', { className: 'muted', textContent: `Health ${creature.health}` })] : []));
     return node;
-  };
-  const addPreset = ({ kinds, ...values }) => {
-    const creature = { ...values, id: crypto.randomUUID() };
-    state[kind] = [...state[kind], creature];
-    save();
-    renderCollection();
-    onPick(creature);
   };
   const edit = (draft) => {
     closeDialog();
@@ -263,10 +299,8 @@ const pickCreature = (kind, title, hint, owned, onPick) => {
     el('p', { className: 'muted', textContent: hint }),
     el('div', { className: 'stack' },
       ...owned.map((creature) => choice(creature, () => { closeDialog(); onPick(creature); })),
-      ...PRESETS.filter((entry) => entry.kinds.includes(kind) && isNew(entry))
-        .map((entry) => choice(entry, () => { closeDialog(); addPreset(entry); })),
-      el('details', {}, el('summary', { textContent: 'Weitere aus dem Spiel' }),
-        el('p', { className: 'muted', textContent: 'Werte einmal von der Karte abtippen, danach sind sie gespeichert.' }),
+      el('details', { open: !owned.length }, el('summary', { textContent: 'Weitere aus dem Spiel' }),
+        el('p', { className: 'muted', textContent: 'Werte einmal von der Karte abtippen, danach haben beide Handys sie.' }),
         el('div', { className: 'names' }, ...NAMES.filter(isNew).map((entry) => choice(entry, () => edit(entry))))),
       button('Eigenes Wesen anlegen', () => edit({})),
       button('Abbrechen', closeDialog)));
@@ -274,7 +308,7 @@ const pickCreature = (kind, title, hint, owned, onPick) => {
 
 const chooseEnemy = () => pickCreature('enemies', 'Neuer Kampf',
   'Schaden deiner Mystlings bleibt. Power und Conditions werden bei beiden Spielern auf 0 gesetzt.',
-  state.enemies,
+  creatures('enemies'),
   (enemy) => setOwn(startFight(state.own, enemy, crypto.randomUUID())));
 
 const askEndScenario = () => confirmDialog(
@@ -286,7 +320,7 @@ const askEndScenario = () => confirmDialog(
 
 const chooseMystling = () => pickCreature('mystlings', 'Mystling wählen',
   'Bis zu zwei Mystlings nehmen am Szenario teil.',
-  state.mystlings.filter(({ id }) => !state.own.mystlings.some((m) => m.id === id)),
+  creatures('mystlings').filter(({ id }) => !state.own.mystlings.some((m) => m.id === id)),
   (creature) => toggleInPlay(creature));
 
 const emptySlot = (text, onclick, className = '') => {
@@ -347,12 +381,39 @@ const toggleInPlay = (creature) => {
   renderCollection();
 };
 
-const removeCreature = (kind, creature) => confirmDialog(`${creature.name} löschen?`, 'Das lässt sich nicht rückgängig machen.', 'Löschen', () => {
-  state[kind] = state[kind].filter((entry) => entry.id !== creature.id);
-  if (kind === 'mystlings') setOwn({ ...state.own, mystlings: state.own.mystlings.filter((m) => m.id !== creature.id) });
-  else save();
-  renderCollection();
-});
+const removeCreature = (kind, creature, inRepo) => confirmDialog(
+  inRepo ? `${creature.name} zurücksetzen?` : `${creature.name} löschen?`,
+  inRepo ? 'Danach gelten wieder die Werte aus der Repo-Liste, auf beiden Handys.' : 'Der Eintrag verschwindet auf beiden Handys.',
+  inRepo ? 'Zurücksetzen' : 'Löschen',
+  () => {
+    changeLibrary(remove(state.library, kind, creature.id));
+    if (kind === 'mystlings' && !inRepo) {
+      setOwn({ ...state.own, mystlings: state.own.mystlings.filter((m) => m.id !== creature.id) });
+      renderCollection();
+    }
+  },
+);
+
+const exportDialog = () => {
+  const text = formatCatalog(state.library, catalog);
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const copy = button('Text kopieren', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.textContent = 'Kopiert';
+    } catch {
+      copy.textContent = 'Kopieren nicht möglich, bitte herunterladen';
+    }
+  });
+  openDialog('Liste exportieren',
+    el('p', { textContent: `Ersetzt den Inhalt von ${CATALOG_FILE} im Repo. Danach sehen alle Geräte die neuen Wesen.` }),
+    el('div', { className: 'stack' },
+      copy,
+      el('a', { className: 'button', href: CATALOG_EDIT_URL, target: '_blank', rel: 'noopener', textContent: 'Datei auf GitHub bearbeiten' }),
+      el('a', { className: 'button', href: url, download: 'wesen.json', textContent: 'Datei herunterladen' }),
+      button('Schließen', closeDialog)));
+  $('dialog').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
+};
 
 const renderCollection = () => {
   const entry = (kind) => (creature) => {
@@ -367,19 +428,26 @@ const renderCollection = () => {
       toggle.disabled = !active && state.own.mystlings.length >= MAX_MYSTLINGS;
       row.append(toggle);
     }
-    row.append(button('Bearbeiten', () => editCreature(kind, creature)), button('Löschen', () => removeCreature(kind, creature)));
+    row.append(button('Bearbeiten', () => editCreature(kind, creature)));
+    if (state.library[kind].some(({ id, deleted }) => id === creature.id && !deleted)) {
+      const inRepo = catalog[kind].some(({ id }) => id === creature.id);
+      row.append(button(inRepo ? 'Zurücksetzen' : 'Löschen', () => removeCreature(kind, creature, inRepo)));
+    }
     card.append(row);
     return card;
   };
   const group = (kind, title, label) => el('section', {},
     el('div', { className: 'title' }, el('h2', { textContent: title }),
-      button(label, () => pickCreature(kind, label, 'Fertige Werte stammen von offiziell abgebildeten Karten.', [], () => {}), 'primary')),
-    state[kind].length
-      ? el('div', { className: 'cards' }, ...state[kind].map(entry(kind)))
+      button(label, () => pickCreature(kind, label, 'Neue Wesen landen in der gemeinsamen Sammlung.', [], () => {}), 'primary')),
+    creatures(kind).length
+      ? el('div', { className: 'cards' }, ...creatures(kind).map(entry(kind)))
       : el('p', { className: 'muted', textContent: 'Noch leer.' }));
   $('collection').replaceChildren(
     group('mystlings', `Mystlings (${state.own.mystlings.length}/${MAX_MYSTLINGS})`, 'Mystling anlegen'),
-    group('enemies', 'Gegner', 'Gegner anlegen'));
+    group('enemies', 'Gegner', 'Gegner anlegen'),
+    el('section', {},
+      el('div', { className: 'title' }, el('h2', { textContent: 'Liste exportieren' }), button('Exportieren', exportDialog, 'quiet')),
+      el('p', { className: 'muted', textContent: 'Alle Mystlings und Gegner als Datei für das Repo.' })));
 };
 
 // --- Verbindung -----------------------------------------------------------
@@ -388,6 +456,8 @@ const setStatus = (next) => {
   status = next;
   $('status').textContent = STATUS[status];
   $('status').dataset.status = status;
+  // Der Mitspieler könnte sich bereits auf eine neuere Repo-Liste beziehen.
+  if (status === 'connected') loadCatalog();
 };
 
 const onPeer = (data) => {
@@ -406,6 +476,10 @@ const onPeer = (data) => {
   return true;
 };
 
+const onEntries = (kind, entries) => {
+  if (KINDS.includes(kind)) applyLibrary(merge(state.library, parseLibrary({ [kind]: entries })));
+};
+
 const startLink = () => {
   link?.close();
   link = null;
@@ -414,7 +488,7 @@ const startLink = () => {
     warn('Verbindungsmodul konnte nicht geladen werden. Bitte Seite neu laden.');
     return setStatus('off');
   }
-  link = connect({ ...state.room, getOwn: () => state.own, onPeer, onStatus: setStatus });
+  link = connect({ ...state.room, getOwn: () => state.own, getLibrary: () => state.library, onPeer, onEntries, onStatus: setStatus });
 };
 
 const enterRoom = (room) => {
@@ -526,6 +600,7 @@ show('game');
 renderGame();
 renderCollection();
 renderLink();
+loadCatalog();
 const roomBefore = state.room;
 joinFromHash();
 if (state.room && state.room === roomBefore) startLink();

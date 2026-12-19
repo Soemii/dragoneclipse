@@ -7,6 +7,8 @@ const PING_MS = 4000;
 const SILENCE_MS = 13000;
 const CONNECT_MS = 15000;
 const RETRY_MS = 3000;
+// PeerJS lehnt JSON-Nachrichten über rund 16 KB ab.
+const ENTRIES_PER_MESSAGE = 10;
 // Bewusst ohne TURN: Spieldaten laufen nie über ein fremdes Relay.
 const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
@@ -24,9 +26,10 @@ export const parseCode = (input) => {
 /**
  * Hält die Verbindung und baut sie nach Abbrüchen neu auf.
  * onPeer(data) liefert false, wenn der Absender nicht der erwartete Mitspieler ist.
+ * onEntries(kind, entries) erhält Teile der Sammlung des Mitspielers, ungeprüft.
  * onStatus: 'connecting' | 'waiting' | 'connected' | 'rejected'
  */
-export const connect = ({ role, code, getOwn, onPeer, onStatus }) => {
+export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onStatus }) => {
   const isHost = role === 'host';
   let peer = null;
   let active = null;
@@ -38,6 +41,13 @@ export const connect = ({ role, code, getOwn, onPeer, onStatus }) => {
     if (connection?.open) connection.send(message);
   };
   const sendState = (connection) => send({ type: 'state', own: getOwn() }, connection);
+  const sendLibrary = (connection) => {
+    for (const [kind, entries] of Object.entries(getLibrary())) {
+      for (let start = 0; start < entries.length; start += ENTRIES_PER_MESSAGE) {
+        send({ type: 'library', kind, entries: entries.slice(start, start + ENTRIES_PER_MESSAGE) }, connection);
+      }
+    }
+  };
 
   const retry = () => {
     if (stopped || retryTimer) return;
@@ -82,7 +92,9 @@ export const connect = ({ role, code, getOwn, onPeer, onStatus }) => {
         onStatus('connected');
       }
     }
-    if (connection === active) lastSeen = Date.now();
+    if (connection !== active) return;
+    lastSeen = Date.now();
+    if (message?.type === 'library') onEntries(message.kind, message.entries);
   };
 
   const attach = (connection) => {
@@ -91,7 +103,10 @@ export const connect = ({ role, code, getOwn, onPeer, onStatus }) => {
       connection.close();
       if (!isHost) retry();
     }, CONNECT_MS);
-    connection.on('open', () => sendState(connection));
+    connection.on('open', () => {
+      sendState(connection);
+      sendLibrary(connection);
+    });
     connection.on('data', (message) => receive(connection, message));
     connection.on('close', () => {
       clearTimeout(timeout);
@@ -149,5 +164,5 @@ export const connect = ({ role, code, getOwn, onPeer, onStatus }) => {
   document.addEventListener('visibilitychange', wake);
 
   open();
-  return { send: () => sendState(active), close: stop };
+  return { send: () => sendState(active), sendLibrary: () => sendLibrary(active), close: stop };
 };
