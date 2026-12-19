@@ -24,4 +24,9 @@ npm test
 
 Bibliotheken in `vendor/`: PeerJS 1.5.5 und qrcode-generator 2.0.4, beide MIT.
 
+Schrift: Josefin Sans, SIL Open Font License.
+
+Werte in `js/catalog.js` sind von Karten abgelesen, die in den offiziellen
+Anleitungen abgebildet sind. Grafiken aus dem Spiel sind nicht enthalten.
+
 Kein Produkt von Awaken Realms.
