@@ -1,14 +1,14 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES } from './catalog.js?v=fac0da4128';
-import { icon } from './icons.js?v=fac0da4128';
+import { ELEMENTS, NAMES } from './catalog.js?v=6b67055737';
+import { icon } from './icons.js?v=6b67055737';
 import {
   KINDS, available, emptyLibrary, formatCatalog, isShared, merge, migrate, parseCatalog, parseKind, parseLibrary, put, remove, setQuest, settle, uniqueId, withQuest,
-} from './library.js?v=fac0da4128';
+} from './library.js?v=6b67055737';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario,
-  enemyTotals, newOwn, parseOwn, remaining, startFight, toggleCorruption, zeroCounters,
-} from './state.js?v=fac0da4128';
-import { connect, newCode, parseCode } from './sync.js?v=fac0da4128';
+  enemyTotals, newOwn, parseOwn, remaining, resolveHit, startFight, toggleCorruption, zeroCounters,
+} from './state.js?v=6b67055737';
+import { connect, newCode, parseCode } from './sync.js?v=6b67055737';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const CATALOG_FILE = 'data/wesen.json';
@@ -142,7 +142,11 @@ const loadCatalog = async () => {
 
 // --- Dialoge --------------------------------------------------------------
 
+// Hält einen offenen Dialog aktuell, wenn der Mitspieler etwas ändert.
+let refreshDialog = () => {};
+
 const openDialog = (title, ...content) => {
+  refreshDialog = () => {};
   $('dialog').replaceChildren(el('h3', { textContent: title }), ...content);
   if (!$('dialog').open) $('dialog').showModal();
 };
@@ -389,6 +393,74 @@ const enemyCard = ({ enemy, corruption }) => {
   return card;
 };
 
+const MAX_MODIFIER = 99;
+
+/** Angriff des Mystlings auf den Gegner oder umgekehrt, mit sichtbarer Rechnung. */
+const hitDialog = (id, isDefending) => {
+  const fightId = state.own.fight.id;
+  const options = { isDefending, isDeal: false, amount: 0, pierce: 0, extra: 0, isDrain: false };
+  const resolve = () => resolveHit(state.own, state.peer, id, options);
+  const views = [];
+  const set = (changes) => {
+    Object.assign(options, changes);
+    refreshDialog();
+  };
+
+  const toggle = (text, isActive, onclick) => {
+    const node = button(text, onclick, 'toggle');
+    views.push(() => node.setAttribute('aria-pressed', String(isActive())));
+    return node;
+  };
+  const stepper = (key, getLabel, getMin) => {
+    const output = el('output');
+    const step = (delta) => {
+      const node = button(delta > 0 ? '+1' : '−1', () => set({ [key]: options[key] + delta }));
+      views.push(() => {
+        node.setAttribute('aria-label', `${getLabel()} ${delta > 0 ? '+1' : '−1'}`);
+        node.disabled = delta > 0 ? options[key] >= MAX_MODIFIER : options[key] <= getMin();
+      });
+      return node;
+    };
+    views.push(() => { output.replaceChildren(getLabel(), el('b', { textContent: options[key] })); });
+    return el('div', { className: 'stepper' }, step(-1), output, step(1));
+  };
+
+  const sum = el('p', { className: 'muted' });
+  const outcome = el('p');
+  const apply = button('', () => {
+    const { own } = resolve();
+    closeDialog();
+    setOwn(own);
+  }, 'primary');
+  views.push(() => {
+    const { attacker, target, attack, protection, damage, healed } = resolve();
+    const isWeak = !options.isDeal && attacker.counters.weak;
+    sum.textContent = `${options.isDeal ? 'Deal' : 'Angriff'} ${attack}${isWeak ? ' (Weak)' : ''} − ${options.isDeal ? 'Willpower' : 'Defense'} ${protection} = ${damage}`;
+    const before = remaining(target, target.counters.damage);
+    outcome.textContent = `${target.name}: ${before} → ${remaining(target, target.counters.damage + damage)} Leben${healed ? `, ${attacker.name} heilt ${healed}` : ''}`;
+    apply.textContent = damage ? `${damage} Schaden eintragen` : 'Kein Schaden';
+  });
+
+  const { attacker, target } = resolve();
+  openDialog(`${attacker.name} greift ${target.name} an`,
+    el('div', { className: 'stack' },
+      el('div', { className: 'row' },
+        toggle('Attack', () => !options.isDeal, () => set({ isDeal: false, amount: 0 })),
+        toggle('Deal X', () => options.isDeal, () => set({ isDeal: true, amount: 1 }))),
+      stepper('amount', () => (options.isDeal ? 'Deal' : 'Bonus auf Strength'), () => (options.isDeal ? 0 : -MAX_MODIFIER)),
+      stepper('extra', () => `Bonus auf ${options.isDeal ? 'Willpower' : 'Defense'}`, () => -MAX_MODIFIER),
+      stepper('pierce', () => 'Pierce', () => 0),
+      toggle('Drain', () => options.isDrain, () => set({ isDrain: !options.isDrain })),
+      el('div', { className: 'result' }, sum, outcome),
+      el('div', { className: 'row' }, button('Abbrechen', closeDialog), apply)));
+  refreshDialog = () => {
+    if (!$('dialog').open) return;
+    if (state.own.fight.id !== fightId || !state.own.mystlings.some((m) => m.id === id)) closeDialog();
+    else views.forEach((view) => view());
+  };
+  refreshDialog();
+};
+
 const mystlingCard = ({ id, counters, ...creature }) => {
   const card = creatureCard(creature,
     () => state.own.mystlings.find((m) => m.id === id).counters,
@@ -400,6 +472,12 @@ const mystlingCard = ({ id, counters, ...creature }) => {
     else warn(`${creature.name} ist nicht mehr in der Sammlung.`);
   });
   quest.setAttribute('aria-pressed', String(Boolean(creature.isExalted)));
+  const hits = [['Angreifen', false], ['Verteidigen', true]].map(([text, isDefending]) => {
+    const node = button(text, () => hitDialog(id, isDefending), 'hit');
+    node.disabled = !state.own.fight.enemy;
+    return node;
+  });
+  card.querySelector('.controls').prepend(el('div', { className: 'row' }, ...hits));
   card.querySelector('.controls').append(quest);
   return card;
 };
@@ -437,6 +515,7 @@ const renderGame = () => {
     buildGame();
   }
   updaters.forEach((update) => update());
+  refreshDialog();
 };
 
 // --- Sammlung -------------------------------------------------------------

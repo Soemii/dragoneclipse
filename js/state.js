@@ -70,6 +70,26 @@ export const corruptedEnemy = ({ enemy, corruption }) => ({
   ...Object.fromEntries(STATS.map((key) => [key, corruption.cards.reduce((sum, card) => sum + card[key], enemy[key])])),
 });
 
+/**
+ * Rechnet einen Treffer zwischen eigenem Mystling und Gegner aus. Angriff: Strength gegen Defense,
+ * Deal X: amount gegen Willpower. extra ist zeitweiliger Schutz des Ziels, etwa durch eine Stance.
+ */
+export const resolveHit = (own, peer, id, { isDefending, isDeal, amount, pierce, extra, isDrain }) => {
+  const mystling = own.mystlings.find((m) => m.id === id);
+  const enemy = { ...corruptedEnemy(own.fight), counters: enemyTotals(own, peer) };
+  const [attacker, target] = isDefending ? [enemy, mystling] : [mystling, enemy];
+
+  const strength = attacker.strength + amount;
+  const attack = isDeal ? amount : Math.max(0, attacker.counters.weak ? Math.min(1, strength) : strength);
+  const protection = Math.max(0, target[isDeal ? 'willpower' : 'defense'] + extra - pierce);
+  const damage = Math.max(0, attack - protection);
+  const healed = isDrain ? Math.min(damage, remaining(target, target.counters.damage), attacker.counters.damage) : 0;
+
+  const [toMystling, toEnemy] = isDefending ? [damage, -healed] : [-healed, damage];
+  const next = changeEnemy(changeMystling(own, id, 'damage', toMystling), peer, 'damage', toEnemy);
+  return { attacker, target, attack, protection, damage, healed, own: next };
+};
+
 export const endScenario = (own, fightId) => {
   const next = startFight(own, null, fightId);
   return { ...next, mystlings: next.mystlings.map((m) => ({ ...m, counters: zeroCounters() })) };
