@@ -1,14 +1,14 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES } from './catalog.js?v=d773c8e911';
-import { icon } from './icons.js?v=d773c8e911';
+import { ELEMENTS, NAMES } from './catalog.js?v=fac0da4128';
+import { icon } from './icons.js?v=fac0da4128';
 import {
   KINDS, available, emptyLibrary, formatCatalog, isShared, merge, migrate, parseCatalog, parseKind, parseLibrary, put, remove, setQuest, settle, uniqueId, withQuest,
-} from './library.js?v=d773c8e911';
+} from './library.js?v=fac0da4128';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario,
   enemyTotals, newOwn, parseOwn, remaining, startFight, toggleCorruption, zeroCounters,
-} from './state.js?v=d773c8e911';
-import { connect, newCode, parseCode } from './sync.js?v=d773c8e911';
+} from './state.js?v=fac0da4128';
+import { connect, newCode, parseCode } from './sync.js?v=fac0da4128';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const CATALOG_FILE = 'data/wesen.json';
@@ -24,6 +24,7 @@ const STATUS = {
   waiting: 'Warte auf Mitspieler',
   connected: 'Verbunden',
   rejected: 'Abgewiesen, Raum ist voll',
+  paused: 'In anderem Tab aktiv',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -557,10 +558,28 @@ const onEntries = (kind, entries) => {
   if (isShared(kind)) applyLibrary(merge(state.library, parseLibrary({ [kind]: entries })));
 };
 
+// Zwei Tabs desselben Handys würden sich gegenseitig aus dem Raum werfen. Der zuletzt
+// gestartete übernimmt, der andere pausiert und lädt neu, sobald er wieder sichtbar wird.
+const FROZEN_MS = 2000;
+const tabs = new BroadcastChannel(STORAGE_KEY);
+tabs.onmessage = ({ data }) => {
+  if (!link) return;
+  link.close();
+  link = null;
+  setStatus('paused');
+  const wasFrozen = Date.now() - data.startedAt > FROZEN_MS;
+  if (wasFrozen && document.visibilityState === 'visible') location.reload();
+};
+document.addEventListener('visibilitychange', () => {
+  if (status === 'paused' && document.visibilityState === 'visible') location.reload();
+});
+
 const startLink = () => {
+  if (status === 'paused') return location.reload();
   link?.close();
   link = null;
   if (!state.room) return setStatus('off');
+  tabs.postMessage({ startedAt: Date.now() });
   if (!window.Peer) {
     warn('Verbindungsmodul konnte nicht geladen werden. Bitte Seite neu laden.');
     return setStatus('off');
