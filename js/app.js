@@ -1,14 +1,14 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES } from './catalog.js?v=329d4a17c1';
-import { icon } from './icons.js?v=329d4a17c1';
+import { ELEMENTS, NAMES } from './catalog.js?v=55c09e3525';
+import { icon } from './icons.js?v=55c09e3525';
 import {
-  KINDS, available, emptyLibrary, formatCatalog, merge, migrate, parseCatalog, parseLibrary, put, remove, settle, uniqueId,
-} from './library.js?v=329d4a17c1';
+  KINDS, available, emptyLibrary, formatCatalog, merge, migrate, parseCatalog, parseKind, parseLibrary, put, remove, settle, uniqueId,
+} from './library.js?v=55c09e3525';
 import {
-  LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, endScenario, enemyTotals,
-  newOwn, parseCreature, parseOwn, remaining, startFight, zeroCounters,
-} from './state.js?v=329d4a17c1';
-import { connect, newCode, parseCode } from './sync.js?v=329d4a17c1';
+  LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario,
+  enemyTotals, newOwn, parseOwn, remaining, startFight, toggleCorruption, zeroCounters,
+} from './state.js?v=55c09e3525';
+import { connect, newCode, parseCode } from './sync.js?v=55c09e3525';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const CATALOG_FILE = 'data/wesen.json';
@@ -17,6 +17,7 @@ const LABELS = {
   willpower: 'Willpower', defense: 'Defense', health: 'Health', strength: 'Strength', swiftness: 'Swiftness',
   power: 'Power', burn: 'Burn', slow: 'Slow', weak: 'Weak', silence: 'Silence',
 };
+const KIND_NAMES = { mystlings: 'Mystling', enemies: 'Gegner', corruptions: 'Verderbnis' };
 const STATUS = {
   off: 'Nicht verbunden',
   connecting: 'Verbinde …',
@@ -138,7 +139,7 @@ const loadCatalog = async () => {
 
 const openDialog = (title, ...content) => {
   $('dialog').replaceChildren(el('h3', { textContent: title }), ...content);
-  $('dialog').showModal();
+  if (!$('dialog').open) $('dialog').showModal();
 };
 const closeDialog = () => $('dialog').close();
 
@@ -151,7 +152,8 @@ const confirmDialog = (title, text, action, onConfirm) => openDialog(
 );
 
 const editCreature = (kind, existing, onSaved = () => {}, draft = {}) => {
-  const source = existing ?? draft;
+  const isCorruption = kind === 'corruptions';
+  const source = existing ?? (isCorruption ? Object.fromEntries(STATS.map((key) => [key, 0])) : draft);
   const input = (key, label, props) => el('label', {}, label, el('input', {
     name: key, value: source[key] ?? '', autocomplete: 'off', ...props,
   }));
@@ -165,10 +167,9 @@ const editCreature = (kind, existing, onSaved = () => {}, draft = {}) => {
   const form = el('form', {},
     input('name', 'Name', { required: true, maxLength: 60 }),
     el('div', { className: 'fields' },
-      select('element', 'Element'),
-      select('subtype', 'Zweitelement'),
-      ...STATS.map((key) => input(key, LABELS[key], {
-        type: 'number', inputMode: 'numeric', required: true, min: key === 'health' ? 1 : 0, max: 999, step: 1,
+      ...(isCorruption ? [] : [select('element', 'Element'), select('subtype', 'Zweitelement')]),
+      ...STATS.map((key) => input(key, isCorruption ? `+ ${LABELS[key]}` : LABELS[key], {
+        type: 'number', inputMode: 'numeric', required: true, min: key === 'health' && !isCorruption ? 1 : 0, max: 999, step: 1,
       }))),
     el('div', { className: 'row actions' },
       button('Abbrechen', closeDialog),
@@ -179,7 +180,7 @@ const editCreature = (kind, existing, onSaved = () => {}, draft = {}) => {
     for (const key of STATS) data[key] = Number(data[key]);
     const others = creatures(kind).filter(({ id }) => id !== existing?.id);
     const isTaken = others.some(({ name }) => name.toLowerCase() === data.name.trim().toLowerCase());
-    const creature = parseCreature({ ...data, id: existing?.id ?? uniqueId(others, data.name) });
+    const creature = parseKind(kind, { element: '', subtype: '', ...data, id: existing?.id ?? uniqueId(others, data.name) });
     if (!creature || isTaken) {
       form.elements.name.setCustomValidity(isTaken ? 'Diesen Namen gibt es schon.' : 'Bitte Name und Werte prüfen.');
       form.reportValidity();
@@ -190,7 +191,7 @@ const editCreature = (kind, existing, onSaved = () => {}, draft = {}) => {
     changeLibrary(put(state.library, kind, creature));
     onSaved(creature);
   };
-  openDialog(existing ? `${existing.name} bearbeiten` : `${kind === 'mystlings' ? 'Mystling' : 'Gegner'} anlegen`, form);
+  openDialog(existing ? `${existing.name} bearbeiten` : `${KIND_NAMES[kind]} anlegen`, form);
 };
 
 // --- Spiel ----------------------------------------------------------------
@@ -206,27 +207,27 @@ const badge = (c) => {
   node.hidden = !node.childElementCount;
   return node;
 };
-const medal = (key, ...content) => {
-  const node = el('li', { className: `medal ${key}` }, el('span', { className: 'value' }, ...content), icon(key));
+const medal = (key, isBoosted, ...content) => {
+  const node = el('li', { className: `medal ${key}${isBoosted ? ' boosted' : ''}` }, el('span', { className: 'value' }, ...content), icon(key));
   node.title = LABELS[key];
   node.prepend(el('span', { className: 'hidden-label', textContent: LABELS[key] }));
   return node;
 };
 /** Kartenkopf mit Name, Element und Wertebogen. Der Ring zeigt den Anteil des Restlebens. */
-const creatureFace = (creature) => {
+const creatureFace = (creature, base = creature, corruptions = []) => {
   const life = el('strong');
   const caption = el('p', { className: 'caption' });
   const card = el('article', { className: 'creature' },
     el('div', { className: 'face' },
       el('h3', { textContent: creature.name }), caption, badge(creature),
       el('ul', { className: 'arc' }, ...STATS.map((key) => (key === 'health'
-        ? medal(key, life, el('small', { textContent: `von ${creature.health}` }))
-        : medal(key, String(creature[key])))))));
+        ? medal(key, creature[key] > base[key], life, el('small', { textContent: `von ${creature.health}` }))
+        : medal(key, creature[key] > base[key], String(creature[key])))))));
   card.dataset.element = creature.element;
   const showDamage = (damage) => {
     const left = remaining(creature, damage);
     life.textContent = left;
-    caption.textContent = left ? describe(creature) : 'Besiegt';
+    caption.textContent = left ? [describe(creature), ...corruptions.map(({ name }) => name)].filter(Boolean).join(' · ') : 'Besiegt';
     card.classList.toggle('defeated', !left);
     card.style.setProperty('--left', `${(100 * left) / creature.health}%`);
   };
@@ -234,8 +235,8 @@ const creatureFace = (creature) => {
   return { card, showDamage };
 };
 
-const creatureCard = (creature, getCounters, change) => {
-  const { card, showDamage } = creatureFace(creature);
+const creatureCard = (creature, getCounters, change, ...face) => {
+  const { card, showDamage } = creatureFace(creature, ...face);
   updaters.push(() => showDamage(getCounters().damage));
 
   if (!change) {
@@ -329,6 +330,38 @@ const emptySlot = (text, onclick, className = '') => {
   return node;
 };
 
+const effect = (card) => STATS.filter((key) => card[key]).map((key) => `+${card[key]} ${LABELS[key]}`).join(', ') || 'Ohne Wirkung';
+
+const corruptionDialog = () => {
+  const attached = state.own.fight.corruption.cards;
+  const toggle = (card) => {
+    setOwn(toggleCorruption(state.own, card));
+    corruptionDialog();
+  };
+  const known = creatures('corruptions');
+  const cards = [...attached, ...known.filter(({ id }) => !attached.some((card) => card.id === id))]
+    .sort((a, b) => a.name.localeCompare(b.name));
+  openDialog('Verderbnis',
+    el('p', { className: 'muted', textContent: 'Gilt nur für diesen Kampf. Mehrere Karten sind möglich.' }),
+    el('div', { className: 'stack' },
+      ...cards.map((card) => {
+        const node = button('', () => toggle(card), 'choice corruption');
+        node.append(el('span', { textContent: card.name }), el('span', { className: 'muted', textContent: effect(card) }));
+        node.setAttribute('aria-pressed', String(attached.some(({ id }) => id === card.id)));
+        return node;
+      }),
+      button('Neue Karte anlegen', () => { closeDialog(); editCreature('corruptions', null, toggle); }),
+      button('Fertig', closeDialog, 'primary')));
+};
+
+const enemyCard = ({ enemy, corruption }) => {
+  const card = creatureCard(corruptedEnemy({ enemy, corruption }), () => enemyTotals(state.own, state.peer),
+    (key, delta) => setOwn(changeEnemy(state.own, state.peer, key, delta)), enemy, corruption.cards);
+  const count = corruption.cards.length;
+  card.querySelector('.controls').append(button(count ? `Verderbnis (${count})` : 'Verderbnis hinzufügen', corruptionDialog));
+  return card;
+};
+
 const buildGame = () => {
   updaters = [];
   const { own, peer } = state;
@@ -339,8 +372,7 @@ const buildGame = () => {
 
   const areas = [
     area('enemy', 'Gegner', [enemy
-      ? creatureCard(enemy, () => enemyTotals(state.own, state.peer),
-        (key, delta) => setOwn(changeEnemy(state.own, state.peer, key, delta)))
+      ? enemyCard(own.fight)
       : emptySlot('Gegner wählen', chooseEnemy, 'large')],
     ...(enemy ? [button('Neuer Kampf', chooseEnemy, 'quiet')] : [])),
     area('mine', 'Meine Mystlings', [
@@ -417,7 +449,9 @@ const exportDialog = () => {
 
 const renderCollection = () => {
   const entry = (kind) => (creature) => {
-    const { card } = creatureFace(creature);
+    const { card } = kind === 'corruptions'
+      ? { card: el('article', { className: 'creature corruption' }, el('h3', { textContent: creature.name }), el('p', { textContent: effect(creature) })) }
+      : creatureFace(creature);
     const row = el('div', { className: 'row controls' });
     if (kind === 'mystlings') {
       const active = state.own.mystlings.find((m) => m.id === creature.id);
@@ -438,16 +472,19 @@ const renderCollection = () => {
   };
   const group = (kind, title, label) => el('section', {},
     el('div', { className: 'title' }, el('h2', { textContent: title }),
-      button(label, () => pickCreature(kind, label, 'Neue Wesen landen in der gemeinsamen Sammlung.', [], () => {}), 'primary')),
+      button(label, () => (kind === 'corruptions'
+        ? editCreature(kind)
+        : pickCreature(kind, label, 'Neue Wesen landen in der gemeinsamen Sammlung.', [], () => {})), 'primary')),
     creatures(kind).length
       ? el('div', { className: 'cards' }, ...creatures(kind).map(entry(kind)))
       : el('p', { className: 'muted', textContent: 'Noch leer.' }));
   $('collection').replaceChildren(
     group('mystlings', `Mystlings (${state.own.mystlings.length}/${MAX_MYSTLINGS})`, 'Mystling anlegen'),
     group('enemies', 'Gegner', 'Gegner anlegen'),
+    group('corruptions', 'Verderbnis', 'Karte anlegen'),
     el('section', {},
       el('div', { className: 'title' }, el('h2', { textContent: 'Liste exportieren' }), button('Exportieren', exportDialog, 'quiet')),
-      el('p', { className: 'muted', textContent: 'Alle Mystlings und Gegner als Datei für das Repo.' })));
+      el('p', { className: 'muted', textContent: 'Alle Mystlings, Gegner und Verderbnis-Karten als Datei für das Repo.' })));
 };
 
 // --- Verbindung -----------------------------------------------------------

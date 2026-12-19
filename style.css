@@ -127,6 +127,16 @@ main, #warning { max-width: 78rem; margin: auto; padding: 1.25rem 1rem calc(2rem
 .stepper output { text-align: center; font-size: .9rem; font-variant-numeric: tabular-nums; }
 .creature button[aria-pressed="true"] { border-color: transparent; background: var(--gold); color: #1b1405; }
 
+.boosted .value { background: #a3174f; }
+.boosted.health .value { background: radial-gradient(closest-side, #a3174f 83%, transparent 84%), conic-gradient(var(--gold) var(--left, 100%), #10181d 0); }
+article.corruption { padding-top: 1rem; background: #561034; }
+article.corruption > h3, article.corruption > p { padding: 0 1rem .4rem; }
+article.corruption > h3 { font-size: 1.3rem; }
+.choice.corruption { display: grid; gap: 0; padding: .5rem .9rem; border-color: var(--line); }
+.choice.corruption[aria-pressed="true"] { border-color: #e2568f; background: #7d1746; }
+.choice.corruption[aria-pressed="true"] .muted { color: #ffdce9; }
+.choice.corruption .muted { margin: 0; white-space: normal; }
+
 /* Freie Kartenplätze */
 .slot { display: grid; place-content: center; justify-items: center; gap: 1rem; width: 100%; min-height: 9rem; border: 2px dashed var(--line); border-radius: 1rem; background: none; font-size: 1.05rem; }
 .slot:hover { border-color: var(--gold); }
