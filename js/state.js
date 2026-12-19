@@ -3,6 +3,7 @@
 export const LIMITS = Object.freeze({ damage: 9999, power: 10, burn: 5, slow: 1, weak: 1, silence: 1 });
 export const STATS = Object.freeze(['willpower', 'defense', 'health', 'strength', 'swiftness']);
 export const MAX_MYSTLINGS = 2;
+export const MAX_CORRUPTIONS = 12;
 
 const KEYS = Object.keys(LIMITS);
 const VERSION = 1;
@@ -13,11 +14,13 @@ const clamp = (key, value) => Math.min(LIMITS[key], Math.max(0, value));
 
 export const zeroCounters = () => Object.fromEntries(KEYS.map((key) => [key, 0]));
 
+const noCorruption = () => ({ rev: 0, cards: [] });
+
 export const newOwn = (playerId) => ({
   v: VERSION,
   playerId,
   mystlings: [],
-  fight: { nr: 0, id: '', enemy: null },
+  fight: { nr: 0, id: '', enemy: null, corruption: noCorruption() },
   contribution: zeroCounters(),
 });
 
@@ -49,18 +52,39 @@ const enterFight = (own, fight) => ({
   mystlings: own.mystlings.map((m) => ({ ...m, counters: { ...zeroCounters(), damage: m.counters.damage } })),
 });
 
-export const startFight = (own, enemy, fightId) => enterFight(own, { nr: own.fight.nr + 1, id: fightId, enemy });
+export const startFight = (own, enemy, fightId) => enterFight(own, {
+  nr: own.fight.nr + 1, id: fightId, enemy, corruption: noCorruption(),
+});
+
+/** Legt eine Verderbnis-Karte an den Gegner oder nimmt sie wieder weg. */
+export const toggleCorruption = (own, card) => {
+  const { rev, cards } = own.fight.corruption;
+  const others = cards.filter(({ id }) => id !== card.id);
+  const next = others.length < cards.length ? others : [...cards, card].slice(0, MAX_CORRUPTIONS);
+  return { ...own, fight: { ...own.fight, corruption: { rev: rev + 1, cards: next } } };
+};
+
+/** Gegner mit den Aufschlägen aller angelegten Verderbnis-Karten. */
+export const corruptedEnemy = ({ enemy, corruption }) => ({
+  ...enemy,
+  ...Object.fromEntries(STATS.map((key) => [key, corruption.cards.reduce((sum, card) => sum + card[key], enemy[key])])),
+});
 
 export const endScenario = (own, fightId) => {
   const next = startFight(own, null, fightId);
   return { ...next, mystlings: next.mystlings.map((m) => ({ ...m, counters: zeroCounters() })) };
 };
 
-/** Übernimmt den Kampf des Mitspielers, falls er neuer ist. Sonst bleibt der eigene Stand unverändert. */
+const isNewerCorruption = (theirs, ours) => theirs.rev > ours.rev
+  || (theirs.rev === ours.rev && JSON.stringify(theirs.cards) > JSON.stringify(ours.cards));
+
+/** Übernimmt Kampf oder Verderbnis des Mitspielers, falls neuer. Sonst bleibt der eigene Stand unverändert. */
 export const adoptPeer = (own, peer) => {
   const newer = peer.fight.nr > own.fight.nr
     || (peer.fight.nr === own.fight.nr && peer.fight.id > own.fight.id);
-  return newer ? enterFight(own, peer.fight) : own;
+  if (newer) return enterFight(own, peer.fight);
+  if (peer.fight.id !== own.fight.id || !isNewerCorruption(peer.fight.corruption, own.fight.corruption)) return own;
+  return { ...own, fight: { ...own.fight, corruption: peer.fight.corruption } };
 };
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -68,15 +92,20 @@ const isInt = (value, min, max) => Number.isInteger(value) && value >= min && va
 const isId = (value) => typeof value === 'string' && value.length > 0 && value.length <= MAX_TEXT;
 const isText = (value) => typeof value === 'string' && value.length <= MAX_TEXT;
 
-export const parseCreature = (data) => {
+const parseStats = (data, minHealth) => {
   if (!isObject(data) || !isId(data.id) || !['name', 'element', 'subtype'].every((key) => isText(data[key]))) return null;
   const name = data.name.trim();
-  if (!name || !STATS.every((key) => isInt(data[key], key === 'health' ? 1 : 0, MAX_STAT))) return null;
+  if (!name || !STATS.every((key) => isInt(data[key], key === 'health' ? minHealth : 0, MAX_STAT))) return null;
   return {
     id: data.id, name, element: data.element.trim(), subtype: data.subtype.trim(),
     ...Object.fromEntries(STATS.map((key) => [key, data[key]])),
   };
 };
+
+export const parseCreature = (data) => parseStats(data, 1);
+
+/** Verderbnis-Karten enthalten Aufschläge, daher ist auch Health 0 gültig. */
+export const parseCorruption = (data) => parseStats(data, 0);
 
 const parseCounters = (data, signed) => {
   if (!isObject(data) || !KEYS.every((key) => isInt(data[key], signed ? -LIMITS[key] : 0, LIMITS[key]))) return null;
@@ -89,10 +118,19 @@ const parseMystling = (data) => {
   return counters ? { ...creature, counters } : null;
 };
 
+// Fehlt bei Ständen der Vorversion.
+const parseAttached = (data = noCorruption()) => {
+  if (!isObject(data) || !isInt(data.rev, 0, Number.MAX_SAFE_INTEGER - 1)
+    || !Array.isArray(data.cards) || data.cards.length > MAX_CORRUPTIONS) return null;
+  const cards = data.cards.map(parseCorruption);
+  return cards.includes(null) ? null : { rev: data.rev, cards };
+};
+
 const parseFight = (data) => {
   if (!isObject(data) || !isInt(data.nr, 0, Number.MAX_SAFE_INTEGER - 1) || !isText(data.id)) return null;
   const enemy = data.enemy === null ? null : parseCreature(data.enemy);
-  return data.enemy !== null && !enemy ? null : { nr: data.nr, id: data.id, enemy };
+  const corruption = parseAttached(data.corruption);
+  return (data.enemy !== null && !enemy) || !corruption ? null : { nr: data.nr, id: data.id, enemy, corruption };
 };
 
 /** Prüft fremde oder gespeicherte Daten vollständig. Ungültiges ergibt null. */

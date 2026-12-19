@@ -9,7 +9,7 @@ const creature = (name, over = {}) => ({
   id: slug(name), name, element: 'Earth', subtype: '',
   willpower: 0, defense: 0, health: 10, strength: 2, swiftness: 1, ...over,
 });
-const catalog = (...enemies) => ({ mystlings: [], enemies });
+const catalog = (...enemies) => ({ mystlings: [], enemies, corruptions: [] });
 const health = (library, list = catalog()) => Object.fromEntries(
   available(library, list, 'enemies').map((entry) => [entry.name, entry.health]),
 );
@@ -96,11 +96,21 @@ test('fremde Einträge werden geprüft', () => {
   for (const bad of [null, {}, { ...entry, rev: 0 }, { ...entry, rev: 1.5 }, { ...entry, deleted: 'ja' }, { ...entry, health: -1 }]) {
     assert.equal(parseEntry(bad), null);
   }
-  assert.deepEqual(parseLibrary({ enemies: [entry, null] }), { mystlings: [], enemies: [entry] });
+  assert.deepEqual(parseLibrary({ enemies: [entry, null] }), { mystlings: [], enemies: [entry], corruptions: [] });
 });
 
 test('lange Namen ergeben gültige, eindeutige IDs', () => {
   const name = 'x'.repeat(60);
   const id = uniqueId([{ id: slug(name) }], name);
   assert.ok(id.length <= 60 && id !== slug(name));
+});
+
+test('Verderbnis darf Health 0 haben und wird ohne Element exportiert', () => {
+  const card = creature('Wild', { element: '', health: 0 });
+  const library = put(emptyLibrary(), 'corruptions', card);
+  assert.deepEqual(parseLibrary(library), library);
+  assert.equal(parseLibrary({ enemies: library.corruptions }).enemies.length, 0);
+  const text = formatCatalog(library, catalog());
+  assert.ok(!text.includes('element'));
+  assert.deepEqual(parseCatalog(JSON.parse(text)).lists.corruptions, [card]);
 });

@@ -93,6 +93,12 @@ Der Raumcode ist zufällig und bleibt gespeichert, damit beide Geräte nach
 Sperrbildschirm oder Neuladen automatisch zueinanderfinden. Ein dritter
 Teilnehmer wird abgewiesen.
 
+## Verderbnis
+
+- Corruption- und Major-Corruption-Karten liegen am Kampf, nicht am Wesen. Ihre
+  Aufschläge gelten bis zum nächsten Kampf, mehrere Karten addieren sich.
+- Beide Geräte ändern denselben Stapel, die höhere Revision gewinnt.
+
 ## Gemeinsame Sammlung
 
 - `data/wesen.json` im Repo ist die Grundlage, eigene Einträge liegen darüber.

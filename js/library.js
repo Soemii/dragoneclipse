@@ -3,14 +3,16 @@
  * eigene Einträge. Jeder Eintrag trägt eine Revision: Beim Abgleich gewinnt die höhere,
  * bei Gleichstand entscheidet der Inhalt, damit beide Geräte dasselbe wählen.
  */
-import { STATS, parseCreature } from './state.js?v=329d4a17c1';
+import { STATS, parseCorruption, parseCreature } from './state.js?v=03f77cf368';
 
-export const KINDS = Object.freeze(['mystlings', 'enemies']);
+export const KINDS = Object.freeze(['mystlings', 'enemies', 'corruptions']);
 
 const FIELDS = ['name', 'element', 'subtype', ...STATS];
 const MAX_ID = 60;
 
-export const emptyLibrary = () => ({ mystlings: [], enemies: [] });
+export const parseKind = (kind, data) => (kind === 'corruptions' ? parseCorruption(data) : parseCreature(data));
+
+export const emptyLibrary = () => Object.fromEntries(KINDS.map((kind) => [kind, []]));
 
 export const slug = (name) => name.trim().toLowerCase().replace(/\s+/g, '-');
 
@@ -65,8 +67,8 @@ export const available = (library, catalog, kind) => {
     .sort((a, b) => a.name.localeCompare(b.name));
 };
 
-export const parseEntry = (data) => {
-  const creature = parseCreature(data);
+export const parseEntry = (data, kind = 'enemies') => {
+  const creature = parseKind(kind, data);
   if (!creature || !Number.isSafeInteger(data.rev) || data.rev < 1 || typeof data.deleted !== 'boolean') return null;
   return { ...creature, rev: data.rev, deleted: data.deleted };
 };
@@ -74,7 +76,7 @@ export const parseEntry = (data) => {
 const listOf = (data, kind) => (Array.isArray(data?.[kind]) ? data[kind] : []);
 
 export const parseLibrary = (data) => Object.fromEntries(
-  KINDS.map((kind) => [kind, listOf(data, kind).map(parseEntry).filter(Boolean)]),
+  KINDS.map((kind) => [kind, listOf(data, kind).map((entry) => parseEntry(entry, kind)).filter(Boolean)]),
 );
 
 /** Liest die Repo-Liste. Ungültige und doppelte Einträge werden übersprungen und benannt. */
@@ -84,7 +86,7 @@ export const parseCatalog = (data) => {
   for (const kind of KINDS) {
     for (const raw of listOf(data, kind)) {
       const name = typeof raw?.name === 'string' ? raw.name : '';
-      const creature = parseCreature({ element: '', subtype: '', ...raw, id: slug(name) });
+      const creature = parseKind(kind, { element: '', subtype: '', ...raw, id: slug(name) });
       if (creature && !lists[kind].some(({ id }) => id === creature.id)) lists[kind].push(creature);
       else problems.push(name || 'Eintrag ohne Namen');
     }
@@ -95,8 +97,9 @@ export const parseCatalog = (data) => {
 /** Inhalt für data/wesen.json, ein Wesen pro Zeile, damit Änderungen im Diff lesbar bleiben. */
 export const formatCatalog = (library, catalog) => {
   const block = (kind) => {
+    const fields = kind === 'corruptions' ? ['name', ...STATS] : FIELDS;
     const lines = available(library, catalog, kind)
-      .map((creature) => `    { ${FIELDS.map((key) => `"${key}": ${JSON.stringify(creature[key])}`).join(', ')} }`);
+      .map((creature) => `    { ${fields.map((key) => `"${key}": ${JSON.stringify(creature[key])}`).join(', ')} }`);
     return `  "${kind}": [${lines.length ? `\n${lines.join(',\n')}\n  ` : ''}]`;
   };
   return `{\n${KINDS.map(block).join(',\n')}\n}\n`;

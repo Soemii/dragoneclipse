@@ -17,7 +17,8 @@ Browser der Handys, nicht auf einem Server.
 
 ## Wesen-Liste
 
-`data/wesen.json` enthält alle Mystlings und Gegner, die die App mitbringt. Pro
+`data/wesen.json` enthält alle Mystlings, Gegner und Verderbnis-Karten
+(`corruptions`, Werte sind Aufschläge), die die App mitbringt. Pro
 Zeile ein Wesen, `element` und `subtype` dürfen fehlen. Änderungen brauchen
 keinen weiteren Schritt, die App lädt die Datei bei jedem Start.
 
