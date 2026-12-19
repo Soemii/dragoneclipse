@@ -3,25 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#071a26">
+  <meta name="theme-color" content="#0b1b25">
   <meta name="description" content="Schadens-Tracker für zwei Handys am Spieltisch">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Dragon Eclipse Tracker</title>
   <link rel="icon" href="data:,">
   <link rel="preload" href="vendor/josefin-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=af729cd11a">
+  <link rel="stylesheet" href="style.css?v=b7af928c10">
   <script src="vendor/peerjs-1.5.5.min.js" defer></script>
-  <script src="js/app.js?v=af729cd11a" type="module"></script>
+  <script src="js/app.js?v=b7af928c10" type="module"></script>
 </head>
 <body>
-  <h1>Dragon Eclipse <small>Tracker</small></h1>
   <header>
-    <nav aria-label="Ansichten">
-      <button type="button" data-view="game">Spiel</button>
-      <button type="button" data-view="collection">Sammlung</button>
-      <button type="button" data-view="link">Verbinden</button>
-    </nav>
-    <p id="status" role="status"></p>
+    <div class="bar">
+      <h1>Dragon Eclipse</h1>
+      <nav aria-label="Ansichten">
+        <button type="button" data-view="game">Spiel</button>
+        <button type="button" data-view="collection">Sammlung</button>
+        <button type="button" data-view="link">Verbinden</button>
+      </nav>
+      <p id="status" role="status"></p>
+    </div>
   </header>
   <p id="warning" role="alert" hidden></p>
   <main>
