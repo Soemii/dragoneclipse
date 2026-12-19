@@ -1,0 +1,153 @@
+/** Direktverbindung zweier Geräte. PeerJS vermittelt nur den Aufbau. */
+
+const PREFIX = 'dragoneclipse-tracker-';
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CODE_LENGTH = 8;
+const PING_MS = 4000;
+const SILENCE_MS = 13000;
+const CONNECT_MS = 15000;
+const RETRY_MS = 3000;
+// Bewusst ohne TURN: Spieldaten laufen nie über ein fremdes Relay.
+const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+export const newCode = () => Array.from(
+  crypto.getRandomValues(new Uint8Array(CODE_LENGTH)),
+  (byte) => ALPHABET[byte % ALPHABET.length],
+).join('');
+
+/** Vereinheitlicht eine Eingabe. Ergibt null, wenn es kein Raumcode ist. */
+export const parseCode = (input) => {
+  const code = input.toUpperCase().replace(/[\s-]/g, '');
+  return code.length === CODE_LENGTH && [...code].every((char) => ALPHABET.includes(char)) ? code : null;
+};
+
+/**
+ * Hält die Verbindung und baut sie nach Abbrüchen neu auf.
+ * onPeer(data) liefert false, wenn der Absender nicht der erwartete Mitspieler ist.
+ * onStatus: 'connecting' | 'waiting' | 'connected' | 'rejected'
+ */
+export const connect = ({ role, code, getOwn, onPeer, onStatus }) => {
+  const isHost = role === 'host';
+  let peer = null;
+  let active = null;
+  let lastSeen = 0;
+  let retryTimer = null;
+  let stopped = false;
+
+  const send = (message, connection = active) => {
+    if (connection?.open) connection.send(message);
+  };
+  const sendState = (connection) => send({ type: 'state', own: getOwn() }, connection);
+
+  const retry = () => {
+    if (stopped || retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      open();
+    }, RETRY_MS);
+  };
+
+  const lost = (connection) => {
+    if (stopped || connection !== active) return;
+    active = null;
+    onStatus(isHost ? 'waiting' : 'connecting');
+    if (!isHost) retry();
+  };
+
+  const stop = () => {
+    stopped = true;
+    clearTimeout(retryTimer);
+    clearInterval(pingTimer);
+    document.removeEventListener('visibilitychange', wake);
+    peer?.destroy();
+  };
+
+  const receive = (connection, message) => {
+    if (stopped) return;
+    if (message?.type === 'rejected' && !isHost) {
+      stop();
+      onStatus('rejected');
+      return;
+    }
+    if (message?.type === 'state') {
+      if (!onPeer(message.own)) {
+        send({ type: 'rejected' }, connection);
+        setTimeout(() => connection.close(), 500);
+        return;
+      }
+      if (connection !== active) {
+        const previous = active;
+        active = connection;
+        previous?.close();
+        onStatus('connected');
+      }
+    }
+    if (connection === active) lastSeen = Date.now();
+  };
+
+  const attach = (connection) => {
+    const timeout = setTimeout(() => {
+      if (connection === active) return;
+      connection.close();
+      if (!isHost) retry();
+    }, CONNECT_MS);
+    connection.on('open', () => sendState(connection));
+    connection.on('data', (message) => receive(connection, message));
+    connection.on('close', () => {
+      clearTimeout(timeout);
+      if (connection === active) lost(connection);
+      else if (!isHost && !active) retry();
+    });
+    connection.on('error', () => connection.close());
+  };
+
+  const open = () => {
+    if (stopped) return;
+    const old = peer;
+    peer = null;
+    active = null;
+    old?.destroy();
+    onStatus('connecting');
+    const options = { config: RTC_CONFIG };
+    const current = isHost ? new window.Peer(PREFIX + code, options) : new window.Peer(options);
+    peer = current;
+    current.on('open', () => {
+      if (current !== peer) return;
+      if (isHost) onStatus(active ? 'connected' : 'waiting');
+      else if (!active) attach(current.connect(PREFIX + code, { serialization: 'json', reliable: true }));
+    });
+    current.on('connection', (connection) => {
+      if (isHost) attach(connection);
+      else connection.close();
+    });
+    // Vermittler weg: bestehende Direktverbindung behalten, nur die Anmeldung erneuern.
+    current.on('disconnected', () => setTimeout(() => {
+      if (current === peer && !stopped && !current.destroyed) current.reconnect();
+    }, RETRY_MS));
+    current.on('error', () => {
+      if (current === peer && !active) retry();
+    });
+    current.on('close', () => {
+      if (current === peer) retry();
+    });
+  };
+
+  const check = () => {
+    if (!active) return;
+    if (Date.now() - lastSeen > SILENCE_MS) {
+      const dead = active;
+      lost(dead);
+      dead.close();
+    } else send({ type: 'ping' });
+  };
+  const wake = () => {
+    if (document.visibilityState !== 'visible') return;
+    check();
+    if (!peer || peer.destroyed) open();
+  };
+  const pingTimer = setInterval(check, PING_MS);
+  document.addEventListener('visibilitychange', wake);
+
+  open();
+  return { send: () => sendState(active), close: stop };
+};

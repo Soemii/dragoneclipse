@@ -1,0 +1,107 @@
+/** Reine Zustandslogik: kein DOM, kein Netz. Jedes Gerät schreibt nur seinen eigenen Stand. */
+
+export const LIMITS = Object.freeze({ damage: 9999, power: 10, burn: 5, slow: 1, weak: 1, silence: 1 });
+export const STATS = Object.freeze(['willpower', 'defense', 'health', 'strength', 'swiftness']);
+export const MAX_MYSTLINGS = 2;
+
+const KEYS = Object.keys(LIMITS);
+const VERSION = 1;
+const MAX_STAT = 999;
+const MAX_TEXT = 60;
+
+const clamp = (key, value) => Math.min(LIMITS[key], Math.max(0, value));
+
+export const zeroCounters = () => Object.fromEntries(KEYS.map((key) => [key, 0]));
+
+export const newOwn = (playerId) => ({
+  v: VERSION,
+  playerId,
+  mystlings: [],
+  fight: { nr: 0, id: '', enemy: null },
+  contribution: zeroCounters(),
+});
+
+export const remaining = (creature, damage) => Math.max(0, creature.health - damage);
+
+export const changeMystling = (own, id, key, delta) => ({
+  ...own,
+  mystlings: own.mystlings.map((m) => (m.id === id
+    ? { ...m, counters: { ...m.counters, [key]: clamp(key, m.counters[key] + delta) } }
+    : m)),
+});
+
+const peerShare = (own, peer, key) => (peer?.fight.id === own.fight.id ? peer.contribution[key] : 0);
+
+export const enemyTotals = (own, peer) => Object.fromEntries(
+  KEYS.map((key) => [key, clamp(key, own.contribution[key] + peerShare(own, peer, key))]),
+);
+
+/** Der eigene Beitrag ergibt sich aus der Zielsumme, damit sich Überläufe nach Offline-Phasen auflösen. */
+export const changeEnemy = (own, peer, key, delta) => {
+  const target = clamp(key, enemyTotals(own, peer)[key] + delta);
+  return { ...own, contribution: { ...own.contribution, [key]: target - peerShare(own, peer, key) } };
+};
+
+const enterFight = (own, fight) => ({
+  ...own,
+  fight,
+  contribution: zeroCounters(),
+  mystlings: own.mystlings.map((m) => ({ ...m, counters: { ...zeroCounters(), damage: m.counters.damage } })),
+});
+
+export const startFight = (own, enemy, fightId) => enterFight(own, { nr: own.fight.nr + 1, id: fightId, enemy });
+
+export const endScenario = (own, fightId) => {
+  const next = startFight(own, null, fightId);
+  return { ...next, mystlings: next.mystlings.map((m) => ({ ...m, counters: zeroCounters() })) };
+};
+
+/** Übernimmt den Kampf des Mitspielers, falls er neuer ist. Sonst bleibt der eigene Stand unverändert. */
+export const adoptPeer = (own, peer) => {
+  const newer = peer.fight.nr > own.fight.nr
+    || (peer.fight.nr === own.fight.nr && peer.fight.id > own.fight.id);
+  return newer ? enterFight(own, peer.fight) : own;
+};
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isInt = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+const isId = (value) => typeof value === 'string' && value.length > 0 && value.length <= MAX_TEXT;
+const isText = (value) => typeof value === 'string' && value.length <= MAX_TEXT;
+
+export const parseCreature = (data) => {
+  if (!isObject(data) || !isId(data.id) || !['name', 'element', 'subtype'].every((key) => isText(data[key]))) return null;
+  const name = data.name.trim();
+  if (!name || !STATS.every((key) => isInt(data[key], key === 'health' ? 1 : 0, MAX_STAT))) return null;
+  return {
+    id: data.id, name, element: data.element.trim(), subtype: data.subtype.trim(),
+    ...Object.fromEntries(STATS.map((key) => [key, data[key]])),
+  };
+};
+
+const parseCounters = (data, signed) => {
+  if (!isObject(data) || !KEYS.every((key) => isInt(data[key], signed ? -LIMITS[key] : 0, LIMITS[key]))) return null;
+  return Object.fromEntries(KEYS.map((key) => [key, data[key]]));
+};
+
+const parseMystling = (data) => {
+  const creature = parseCreature(data);
+  const counters = creature && parseCounters(data.counters, false);
+  return counters ? { ...creature, counters } : null;
+};
+
+const parseFight = (data) => {
+  if (!isObject(data) || !isInt(data.nr, 0, Number.MAX_SAFE_INTEGER - 1) || !isText(data.id)) return null;
+  const enemy = data.enemy === null ? null : parseCreature(data.enemy);
+  return data.enemy !== null && !enemy ? null : { nr: data.nr, id: data.id, enemy };
+};
+
+/** Prüft fremde oder gespeicherte Daten vollständig. Ungültiges ergibt null. */
+export const parseOwn = (data) => {
+  if (!isObject(data) || data.v !== VERSION || !isId(data.playerId)
+    || !Array.isArray(data.mystlings) || data.mystlings.length > MAX_MYSTLINGS) return null;
+  const mystlings = data.mystlings.map(parseMystling);
+  const fight = parseFight(data.fight);
+  const contribution = parseCounters(data.contribution, true);
+  if (mystlings.includes(null) || !fight || !contribution) return null;
+  return { v: VERSION, playerId: data.playerId, mystlings, fight, contribution };
+};
