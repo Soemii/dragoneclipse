@@ -1,11 +1,11 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES, PRESETS } from './catalog.js?v=af729cd11a';
-import { icon } from './icons.js?v=af729cd11a';
+import { ELEMENTS, NAMES, PRESETS } from './catalog.js?v=b7af928c10';
+import { icon } from './icons.js?v=b7af928c10';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, endScenario, enemyTotals,
   newOwn, parseCreature, parseOwn, remaining, startFight, zeroCounters,
-} from './state.js?v=af729cd11a';
-import { connect, newCode, parseCode } from './sync.js?v=af729cd11a';
+} from './state.js?v=b7af928c10';
+import { connect, newCode, parseCode } from './sync.js?v=b7af928c10';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const LABELS = {
@@ -13,11 +13,11 @@ const LABELS = {
   power: 'Power', burn: 'Burn', slow: 'Slow', weak: 'Weak', silence: 'Silence',
 };
 const STATUS = {
-  off: 'Nicht verbunden. Du kannst auch allein spielen.',
-  connecting: 'Verbindung wird aufgebaut …',
-  waiting: 'Warte auf Mitspieler …',
-  connected: '● Verbunden',
-  rejected: 'Abgewiesen: Im Raum ist schon ein anderer Mitspieler.',
+  off: 'Nicht verbunden',
+  connecting: 'Verbinde …',
+  waiting: 'Warte auf Mitspieler',
+  connected: 'Verbunden',
+  rejected: 'Abgewiesen, Raum ist voll',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -169,30 +169,34 @@ const medal = (key, ...content) => {
   node.prepend(el('span', { className: 'hidden-label', textContent: LABELS[key] }));
   return node;
 };
-const statLine = (c) => STATS.filter((key) => key !== 'health').map((key) => `${LABELS[key]} ${c[key]}`).join(' · ');
+/** Kartenkopf mit Name, Element und Wertebogen. Der Ring zeigt den Anteil des Restlebens. */
+const creatureFace = (creature) => {
+  const life = el('strong');
+  const caption = el('p', { className: 'caption' });
+  const card = el('article', { className: 'creature' },
+    el('div', { className: 'face' },
+      el('h3', { textContent: creature.name }), caption, badge(creature),
+      el('ul', { className: 'arc' }, ...STATS.map((key) => (key === 'health'
+        ? medal(key, life, el('small', { textContent: `von ${creature.health}` }))
+        : medal(key, String(creature[key])))))));
+  card.dataset.element = creature.element;
+  const showDamage = (damage) => {
+    const left = remaining(creature, damage);
+    life.textContent = left;
+    caption.textContent = left ? describe(creature) : 'Besiegt';
+    card.classList.toggle('defeated', !left);
+    card.style.setProperty('--left', `${(100 * left) / creature.health}%`);
+  };
+  showDamage(0);
+  return { card, showDamage };
+};
 
 const creatureCard = (creature, getCounters, change) => {
-  const life = el('strong');
-  const note = el('p', { className: 'defeat', textContent: 'Besiegt' });
-  const card = el('article', { className: 'card creature' },
-    el('div', { className: 'head' },
-      el('div', {}, el('h3', { textContent: creature.name }), el('span', { className: 'muted', textContent: describe(creature) })),
-      badge(creature)),
-    el('ul', { className: 'arc' }, ...STATS.map((key) => (key === 'health'
-      ? medal(key, life, el('small', { textContent: `/ ${creature.health}` }))
-      : medal(key, String(creature[key]))))),
-    note);
-  card.dataset.element = creature.element;
-  updaters.push(() => {
-    const { damage } = getCounters();
-    const defeated = damage >= creature.health;
-    life.textContent = remaining(creature, damage);
-    note.hidden = !defeated;
-    card.classList.toggle('defeated', defeated);
-  });
+  const { card, showDamage } = creatureFace(creature);
+  updaters.push(() => showDamage(getCounters().damage));
 
   if (!change) {
-    const summary = el('p');
+    const summary = el('p', { className: 'controls' });
     card.append(summary);
     updaters.push(() => {
       const counters = getCounters();
@@ -224,13 +228,13 @@ const creatureCard = (creature, getCounters, change) => {
     updaters.push(() => node.setAttribute('aria-pressed', String(Boolean(getCounters()[key]))));
     return node;
   };
-  card.append(
+  card.append(el('div', { className: 'controls' },
     el('div', { className: 'damage' },
       step('damage', -5, 'heal'), step('damage', -1, 'heal'),
       el('output', {}, 'Schaden', damage),
       step('damage', 1, 'hurt'), step('damage', 5, 'hurt')),
     el('div', { className: 'row' }, stepper('power'), stepper('burn')),
-    el('div', { className: 'row' }, ...['slow', 'weak', 'silence'].map(toggle)));
+    el('div', { className: 'row' }, ...['slow', 'weak', 'silence'].map(toggle))));
   return card;
 };
 
@@ -280,28 +284,43 @@ const askEndScenario = () => confirmDialog(
   () => setOwn(endScenario(state.own, crypto.randomUUID())),
 );
 
+const chooseMystling = () => pickCreature('mystlings', 'Mystling wählen',
+  'Bis zu zwei Mystlings nehmen am Szenario teil.',
+  state.mystlings.filter(({ id }) => !state.own.mystlings.some((m) => m.id === id)),
+  (creature) => toggleInPlay(creature));
+
+const emptySlot = (text, onclick, className = '') => {
+  const node = button('', onclick, `slot ${className}`);
+  node.append(el('span', { className: 'eclipse' }), el('span', { textContent: text }));
+  return node;
+};
+
 const buildGame = () => {
   updaters = [];
   const { own, peer } = state;
-  const nodes = [el('h2', { textContent: 'Gegner' })];
-  nodes.push(own.fight.enemy
-    ? creatureCard(own.fight.enemy, () => enemyTotals(state.own, state.peer),
-      (key, delta) => setOwn(changeEnemy(state.own, state.peer, key, delta)))
-    : el('p', { className: 'muted', textContent: 'Kein Kampf aktiv.' }));
-  nodes.push(el('h2', { textContent: 'Meine Mystlings' }));
-  nodes.push(...own.mystlings.map(({ id, ...creature }) => creatureCard(creature,
-    () => state.own.mystlings.find((m) => m.id === id).counters,
-    (key, delta) => setOwn(changeMystling(state.own, id, key, delta)))));
-  if (!own.mystlings.length) nodes.push(button('Mystlings auswählen', () => show('collection'), 'primary'));
-  if (peer) {
-    nodes.push(el('h2', { textContent: 'Mitspieler' }));
-    nodes.push(...peer.mystlings.map(({ id, ...creature }) => creatureCard(creature,
-      () => state.peer.mystlings.find((m) => m.id === id).counters)));
-    if (!peer.mystlings.length) nodes.push(el('p', { className: 'muted', textContent: 'Noch keine Mystlings gewählt.' }));
+  const { enemy } = own.fight;
+  const area = (name, title, cards, ...actions) => el('section', { className: name },
+    el('div', { className: 'title' }, el('h2', { textContent: title }), ...actions),
+    el('div', { className: 'cards' }, ...cards));
+
+  const areas = [
+    area('enemy', 'Gegner', [enemy
+      ? creatureCard(enemy, () => enemyTotals(state.own, state.peer),
+        (key, delta) => setOwn(changeEnemy(state.own, state.peer, key, delta)))
+      : emptySlot('Gegner wählen', chooseEnemy, 'large')],
+    ...(enemy ? [button('Neuer Kampf', chooseEnemy, 'quiet')] : [])),
+    area('mine', 'Meine Mystlings', [
+      ...own.mystlings.map(({ id, ...creature }) => creatureCard(creature,
+        () => state.own.mystlings.find((m) => m.id === id).counters,
+        (key, delta) => setOwn(changeMystling(state.own, id, key, delta)))),
+      ...Array.from({ length: MAX_MYSTLINGS - own.mystlings.length }, () => emptySlot('Mystling wählen', chooseMystling)),
+    ], button('Szenario beenden', askEndScenario, 'quiet')),
+  ];
+  if (peer?.mystlings.length) {
+    areas.push(area('peer', 'Mitspieler', peer.mystlings.map(({ id, ...creature }) => creatureCard(creature,
+      () => state.peer.mystlings.find((m) => m.id === id).counters))));
   }
-  nodes.push(el('div', { className: 'row actions' },
-    button('Neuer Kampf', chooseEnemy, 'primary'), button('Szenario beenden', askEndScenario)));
-  $('game').replaceChildren(...nodes);
+  $('game').replaceChildren(...areas);
 };
 
 const renderGame = () => {
@@ -337,11 +356,8 @@ const removeCreature = (kind, creature) => confirmDialog(`${creature.name} lösc
 
 const renderCollection = () => {
   const entry = (kind) => (creature) => {
-    const card = el('article', { className: 'card creature' },
-      el('div', { className: 'head' }, el('h3', { textContent: creature.name }), badge(creature)),
-      el('p', { className: 'muted', textContent: [describe(creature), `Health ${creature.health}`, statLine(creature)].filter(Boolean).join(' · ') }));
-    card.dataset.element = creature.element;
-    const row = el('div', { className: 'row' });
+    const { card } = creatureFace(creature);
+    const row = el('div', { className: 'row controls' });
     if (kind === 'mystlings') {
       const active = state.own.mystlings.find((m) => m.id === creature.id);
       const toggle = button(active ? 'Im Spiel' : 'Wählen', () => (active?.counters.damage
@@ -355,13 +371,15 @@ const renderCollection = () => {
     card.append(row);
     return card;
   };
+  const group = (kind, title, label) => el('section', {},
+    el('div', { className: 'title' }, el('h2', { textContent: title }),
+      button(label, () => pickCreature(kind, label, 'Fertige Werte stammen von offiziell abgebildeten Karten.', [], () => {}), 'primary')),
+    state[kind].length
+      ? el('div', { className: 'cards' }, ...state[kind].map(entry(kind)))
+      : el('p', { className: 'muted', textContent: 'Noch leer.' }));
   $('collection').replaceChildren(
-    el('h2', { textContent: `Mystlings (${state.own.mystlings.length} von ${MAX_MYSTLINGS} im Spiel)` }),
-    ...state.mystlings.map(entry('mystlings')),
-    button('Mystling anlegen', () => pickCreature('mystlings', 'Mystling anlegen', 'Fertige Werte stammen von offiziell abgebildeten Karten.', [], () => {}), 'primary'),
-    el('h2', { textContent: 'Gegner' }),
-    ...state.enemies.map(entry('enemies')),
-    button('Gegner anlegen', () => pickCreature('enemies', 'Gegner anlegen', 'Fertige Werte stammen von offiziell abgebildeten Karten.', [], () => {}), 'primary'));
+    group('mystlings', `Mystlings (${state.own.mystlings.length}/${MAX_MYSTLINGS})`, 'Mystling anlegen'),
+    group('enemies', 'Gegner', 'Gegner anlegen'));
 };
 
 // --- Verbindung -----------------------------------------------------------
