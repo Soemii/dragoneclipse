@@ -1,14 +1,14 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES } from './catalog.js?v=6b67055737';
-import { icon } from './icons.js?v=6b67055737';
+import { ELEMENTS, NAMES } from './catalog.js?v=3686966dac';
+import { icon } from './icons.js?v=3686966dac';
 import {
   KINDS, available, emptyLibrary, formatCatalog, isShared, merge, migrate, parseCatalog, parseKind, parseLibrary, put, remove, setQuest, settle, uniqueId, withQuest,
-} from './library.js?v=6b67055737';
+} from './library.js?v=3686966dac';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario,
-  enemyTotals, newOwn, parseOwn, remaining, resolveHit, startFight, toggleCorruption, zeroCounters,
-} from './state.js?v=6b67055737';
-import { connect, newCode, parseCode } from './sync.js?v=6b67055737';
+  enemyTotals, newOwn, parseOwn, remaining, replacePartner, resolveHit, startFight, toggleCorruption, zeroCounters,
+} from './state.js?v=3686966dac';
+import { connect, newCode, parseCode } from './sync.js?v=3686966dac';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const CATALOG_FILE = 'data/wesen.json';
@@ -23,7 +23,7 @@ const STATUS = {
   connecting: 'Verbinde …',
   waiting: 'Warte auf Mitspieler',
   connected: 'Verbunden',
-  rejected: 'Abgewiesen, Raum ist voll',
+  rejected: 'Raum ist voll, neuer Versuch …',
   paused: 'In anderem Tab aktiv',
 };
 
@@ -617,20 +617,31 @@ const setStatus = (next) => {
   if (status === 'connected') loadCatalog();
 };
 
-const onPeer = (data) => {
+const onPeer = (data, isOccupied) => {
   const peer = parseOwn(data);
-  if (!peer) return Boolean(state.peer && state.room?.partnerId);
+  if (!peer) return { isAccepted: Boolean(state.peer && state.room?.partnerId) };
   const expected = state.room.partnerId;
-  if (peer.playerId === state.own.playerId || (expected && expected !== peer.playerId)) return false;
+  const isNewcomer = Boolean(expected) && expected !== peer.playerId;
+  if (peer.playerId === state.own.playerId || (isNewcomer && isOccupied)) return { isAccepted: false };
+  const previous = isNewcomer ? state.peer : null;
   state.room.partnerId = peer.playerId;
   state.peer = peer;
-  const own = adoptPeer(state.own, peer);
+  const own = adoptPeer(isNewcomer ? replacePartner(state.own, previous, peer, crypto.randomUUID()) : state.own, peer);
   if (own !== state.own) setOwn(own);
   else {
     save();
     renderGame();
   }
-  return true;
+  return { isAccepted: true, handover: previous };
+};
+
+/** Nach einem Wechsel des Browsers kommen die eigenen Mystlings samt Schaden vom Mitspieler zurück. */
+const onHandover = (data) => {
+  const previous = parseOwn(data);
+  if (!previous || state.own.mystlings.length) return;
+  setOwn({ ...state.own, mystlings: previous.mystlings });
+  refreshInPlay();
+  renderCollection();
 };
 
 const onEntries = (kind, entries) => {
@@ -663,7 +674,7 @@ const startLink = () => {
     warn('Verbindungsmodul konnte nicht geladen werden. Bitte Seite neu laden.');
     return setStatus('off');
   }
-  link = connect({ ...state.room, getOwn: () => state.own, getLibrary: () => state.library, onPeer, onEntries, onStatus: setStatus });
+  link = connect({ ...state.room, getOwn: () => state.own, getLibrary: () => state.library, onPeer, onEntries, onHandover, onStatus: setStatus });
 };
 
 const enterRoom = (room) => {

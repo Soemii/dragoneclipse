@@ -90,7 +90,10 @@ seine Kopie des Mitspielerstands. Konflikte entstehen so nur beim Gegner:
 
 Der Raumcode ist zufällig und bleibt gespeichert, damit beide Geräte nach
 Sperrbildschirm oder Neuladen automatisch zueinanderfinden. Ein dritter
-Teilnehmer wird abgewiesen.
+Teilnehmer wird abgewiesen, solange beide Plätze belegt sind, und versucht es
+weiter. Ist der Platz frei, darf auch ein Gerät mit neuer Kennung hinein, etwa
+nach einem Browserwechsel. Es erhält die Mystlings des bisherigen Mitspielers,
+falls es selbst keine im Spiel hat. Der Gegnerschaden bleibt erhalten.
 
 ## Angriff und Verteidigung
 

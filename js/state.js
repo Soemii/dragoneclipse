@@ -107,6 +107,16 @@ export const adoptPeer = (own, peer) => {
   return { ...own, fight: { ...own.fight, corruption: peer.fight.corruption } };
 };
 
+/**
+ * Kommt jemand mit neuer Kennung in den Raum, übernimmt dieses Gerät den Gegnerschaden des
+ * bisherigen Mitspielers. Die neue Kampf-ID verhindert, dass er bei dessen Rückkehr doppelt zählt.
+ */
+export const replacePartner = (own, previous, newcomer, fightId) => {
+  if (!own.fight.enemy || previous?.fight.id !== own.fight.id) return own;
+  const nr = Math.max(own.fight.nr, newcomer.fight.nr) + 1;
+  return { ...own, fight: { ...own.fight, nr, id: fightId }, contribution: enemyTotals(own, previous) };
+};
+
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isInt = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 const isId = (value) => typeof value === 'string' && value.length > 0 && value.length <= MAX_TEXT;

@@ -12,7 +12,9 @@ class Emitter {
 class FakeConnection extends Emitter {
   open = true;
 
-  send() {}
+  sent = [];
+
+  send(message) { this.sent.push(message.type); }
 
   close() {
     if (!this.open) return;
@@ -40,7 +42,7 @@ class FakePeer extends Emitter {
   }
 }
 
-const start = (t) => {
+const start = (t, overrides = {}) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
   FakePeer.all = [];
   globalThis.window = { Peer: FakePeer };
@@ -48,7 +50,7 @@ const start = (t) => {
   const statuses = [];
   const link = connect({
     role: 'guest', code: 'ABCDEFGH', getOwn: () => ({}), getLibrary: () => ({}),
-    onPeer: () => true, onEntries() {}, onStatus: (status) => statuses.push(status),
+    onPeer: () => ({ isAccepted: true }), onEntries() {}, onHandover() {}, onStatus: (status) => statuses.push(status), ...overrides,
   });
   t.after(() => link.close());
   return statuses;
@@ -94,4 +96,35 @@ test('echter Abbruch führt weiterhin zu einem neuen Versuch', (t) => {
   assert.equal(statuses.at(-1), 'connecting');
   t.mock.timers.tick(3000);
   assert.equal(FakePeer.all.length, 2);
+});
+
+test('abgewiesener Gast versucht es weiter und kommt rein, sobald Platz ist', (t) => {
+  const statuses = start(t);
+  FakePeer.all[0].emit('open');
+  FakePeer.all[0].connections[0].emit('data', { type: 'rejected' });
+  t.mock.timers.tick(3000);
+  assert.equal(FakePeer.all.length, 2);
+  assert.deepEqual(statuses, ['connecting', 'rejected']);
+  FakePeer.all[1].emit('open');
+  FakePeer.all[1].connections[0].emit('data', { type: 'state', own: {} });
+  assert.equal(statuses.at(-1), 'connected');
+});
+
+test('Host meldet, ob schon jemand verbunden ist, und verrät Abgewiesenen nichts', (t) => {
+  const calls = [];
+  start(t, { role: 'host', onPeer: (own, isOccupied) => { calls.push(isOccupied); return { isAccepted: !isOccupied, handover: {} }; } });
+  const [first, second] = [new FakeConnection(), new FakeConnection()];
+  for (const connection of [first, second]) {
+    FakePeer.all[0].emit('connection', connection);
+    connection.emit('open');
+    connection.emit('data', { type: 'state', own: {} });
+  }
+  assert.deepEqual(calls, [false, true]);
+  assert.deepEqual(first.sent, ['state', 'handover']);
+  assert.deepEqual(second.sent, ['rejected']);
+  first.close();
+  const third = new FakeConnection();
+  FakePeer.all[0].emit('connection', third);
+  third.emit('data', { type: 'state', own: {} });
+  assert.equal(calls.at(-1), false);
 });
