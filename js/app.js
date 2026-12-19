@@ -1,14 +1,14 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES } from './catalog.js?v=03f77cf368';
-import { icon } from './icons.js?v=03f77cf368';
+import { ELEMENTS, NAMES } from './catalog.js?v=55c09e3525';
+import { icon } from './icons.js?v=55c09e3525';
 import {
   KINDS, available, emptyLibrary, formatCatalog, merge, migrate, parseCatalog, parseKind, parseLibrary, put, remove, settle, uniqueId,
-} from './library.js?v=03f77cf368';
+} from './library.js?v=55c09e3525';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario,
   enemyTotals, newOwn, parseOwn, remaining, startFight, toggleCorruption, zeroCounters,
-} from './state.js?v=03f77cf368';
-import { connect, newCode, parseCode } from './sync.js?v=03f77cf368';
+} from './state.js?v=55c09e3525';
+import { connect, newCode, parseCode } from './sync.js?v=55c09e3525';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const CATALOG_FILE = 'data/wesen.json';

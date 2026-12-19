@@ -132,10 +132,10 @@ main, #warning { max-width: 78rem; margin: auto; padding: 1.25rem 1rem calc(2rem
 article.corruption { padding-top: 1rem; background: #561034; }
 article.corruption > h3, article.corruption > p { padding: 0 1rem .4rem; }
 article.corruption > h3 { font-size: 1.3rem; }
-.choice.corruption { padding: .3rem .9rem; border-color: var(--line); }
+.choice.corruption { display: grid; gap: 0; padding: .5rem .9rem; border-color: var(--line); }
 .choice.corruption[aria-pressed="true"] { border-color: #e2568f; background: #7d1746; }
 .choice.corruption[aria-pressed="true"] .muted { color: #ffdce9; }
-.choice.corruption .muted { flex: 1; text-align: right; white-space: normal; }
+.choice.corruption .muted { margin: 0; white-space: normal; }
 
 /* Freie Kartenplätze */
 .slot { display: grid; place-content: center; justify-items: center; gap: 1rem; width: 100%; min-height: 9rem; border: 2px dashed var(--line); border-radius: 1rem; background: none; font-size: 1.05rem; }
