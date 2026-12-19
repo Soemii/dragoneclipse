@@ -18,7 +18,8 @@ Gespielt wird mit zwei Handys, die ohne eigenen Server synchron bleiben.
 ## Nicht-Ziele
 
 - Keine Kampagnenverwaltung (Silver, Essence, Items, Decks, Quests).
-- Keine mitgelieferte Kartendatenbank, Werte werden selbst eingegeben.
+- Keine vollständige Kartendatenbank. Mitgeliefert werden nur offiziell belegte
+  Werte, für weitere Wesen nur die Namen.
 - Keine automatische Schadensberechnung.
 - Mehr als zwei Geräte, Login, Cloud-Speicher.
 

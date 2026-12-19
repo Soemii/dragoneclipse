@@ -1,4 +1,6 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
+import { ELEMENTS, NAMES, PRESETS } from './catalog.js';
+import { icon } from './icons.js';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, endScenario, enemyTotals,
   newOwn, parseCreature, parseOwn, remaining, startFight, zeroCounters,
@@ -101,15 +103,23 @@ const confirmDialog = (title, text, action, onConfirm) => openDialog(
     button(action, () => { closeDialog(); onConfirm(); }, 'primary')),
 );
 
-const editCreature = (kind, existing, onSaved = () => {}) => {
+const editCreature = (kind, existing, onSaved = () => {}, draft = {}) => {
+  const source = existing ?? draft;
   const input = (key, label, props) => el('label', {}, label, el('input', {
-    name: key, value: existing?.[key] ?? '', autocomplete: 'off', ...props,
+    name: key, value: source[key] ?? '', autocomplete: 'off', ...props,
   }));
+  const select = (key, label) => {
+    const current = source[key] ?? '';
+    const options = ['', ...ELEMENTS, ...(current && !ELEMENTS.includes(current) ? [current] : [])];
+    const node = el('select', { name: key }, ...options.map((value) => el('option', { value, textContent: value || 'Keins' })));
+    node.value = current;
+    return el('label', {}, label, node);
+  };
   const form = el('form', {},
     input('name', 'Name', { required: true, maxLength: 60 }),
     el('div', { className: 'fields' },
-      input('element', 'Element', { maxLength: 60 }),
-      input('subtype', 'Zweitelement (optional)', { maxLength: 60 }),
+      select('element', 'Element'),
+      select('subtype', 'Zweitelement'),
       ...STATS.map((key) => input(key, LABELS[key], {
         type: 'number', inputMode: 'numeric', required: true, min: key === 'health' ? 1 : 0, max: 999, step: 1,
       }))),
@@ -148,21 +158,36 @@ let structure = '';
 let updaters = [];
 
 const describe = (c) => [c.element, c.subtype].filter(Boolean).join(' / ');
+const badge = (c) => {
+  const node = el('div', { className: 'badge' }, ...[c.element, c.subtype].filter((name) => ELEMENTS.includes(name)).map(icon));
+  node.hidden = !node.childElementCount;
+  return node;
+};
+const medal = (key, ...content) => {
+  const node = el('li', { className: `medal ${key}` }, el('span', { className: 'value' }, ...content), icon(key));
+  node.title = LABELS[key];
+  node.prepend(el('span', { className: 'hidden-label', textContent: LABELS[key] }));
+  return node;
+};
 const statLine = (c) => STATS.filter((key) => key !== 'health').map((key) => `${LABELS[key]} ${c[key]}`).join(' · ');
 
 const creatureCard = (creature, getCounters, change) => {
   const life = el('strong');
-  const note = el('span');
-  const card = el('article', { className: 'card' },
+  const note = el('p', { className: 'defeat', textContent: 'Besiegt' });
+  const card = el('article', { className: 'card creature' },
     el('div', { className: 'head' },
       el('div', {}, el('h3', { textContent: creature.name }), el('span', { className: 'muted', textContent: describe(creature) })),
-      el('p', { className: 'life' }, life, ` / ${creature.health}`, el('br'), note)),
-    el('p', { className: 'muted', textContent: statLine(creature) }));
+      badge(creature)),
+    el('ul', { className: 'arc' }, ...STATS.map((key) => (key === 'health'
+      ? medal(key, life, el('small', { textContent: `/ ${creature.health}` }))
+      : medal(key, String(creature[key]))))),
+    note);
+  card.dataset.element = creature.element;
   updaters.push(() => {
     const { damage } = getCounters();
     const defeated = damage >= creature.health;
     life.textContent = remaining(creature, damage);
-    note.textContent = defeated ? 'Besiegt' : 'Leben';
+    note.hidden = !defeated;
     card.classList.toggle('defeated', defeated);
   });
 
@@ -192,10 +217,10 @@ const creatureCard = (creature, getCounters, change) => {
   const stepper = (key) => {
     const output = el('output');
     updaters.push(() => { output.textContent = `${LABELS[key]} ${getCounters()[key]}`; });
-    return el('div', { className: 'stepper' }, step(key, -1), output, step(key, 1));
+    return el('div', { className: `stepper ${key}` }, step(key, -1), output, step(key, 1));
   };
   const toggle = (key) => {
-    const node = button(LABELS[key], () => change(key, getCounters()[key] ? -1 : 1));
+    const node = button(LABELS[key], () => change(key, getCounters()[key] ? -1 : 1), key);
     updaters.push(() => node.setAttribute('aria-pressed', String(Boolean(getCounters()[key]))));
     return node;
   };
@@ -209,18 +234,44 @@ const creatureCard = (creature, getCounters, change) => {
   return card;
 };
 
-const chooseEnemy = () => {
-  const begin = (enemy) => {
-    closeDialog();
-    setOwn(startFight(state.own, enemy, crypto.randomUUID()));
+/** Auswahl aus eigener Sammlung, fertigen Vorlagen und Namen, deren Werte noch fehlen. */
+const pickCreature = (kind, title, hint, owned, onPick) => {
+  const isNew = ({ name }) => !state[kind].some((entry) => entry.name.toLowerCase() === name.toLowerCase());
+  const choice = (creature, onclick) => {
+    const node = button('', onclick, 'choice');
+    node.dataset.element = creature.element;
+    node.append(badge(creature), el('span', { textContent: creature.name }),
+      ...(creature.health ? [el('span', { className: 'muted', textContent: `Health ${creature.health}` })] : []));
+    return node;
   };
-  openDialog('Neuer Kampf',
-    el('p', { className: 'muted', textContent: 'Schaden deiner Mystlings bleibt. Power und Conditions werden bei beiden Spielern auf 0 gesetzt.' }),
+  const addPreset = ({ kinds, ...values }) => {
+    const creature = { ...values, id: crypto.randomUUID() };
+    state[kind] = [...state[kind], creature];
+    save();
+    renderCollection();
+    onPick(creature);
+  };
+  const edit = (draft) => {
+    closeDialog();
+    editCreature(kind, null, onPick, draft);
+  };
+  openDialog(title,
+    el('p', { className: 'muted', textContent: hint }),
     el('div', { className: 'stack' },
-      ...state.enemies.map((enemy) => button(`${enemy.name} (Health ${enemy.health})`, () => begin(enemy))),
-      button('Neuen Gegner anlegen', () => { closeDialog(); editCreature('enemies', null, begin); }, 'primary'),
+      ...owned.map((creature) => choice(creature, () => { closeDialog(); onPick(creature); })),
+      ...PRESETS.filter((entry) => entry.kinds.includes(kind) && isNew(entry))
+        .map((entry) => choice(entry, () => { closeDialog(); addPreset(entry); })),
+      el('details', {}, el('summary', { textContent: 'Weitere aus dem Spiel' }),
+        el('p', { className: 'muted', textContent: 'Werte einmal von der Karte abtippen, danach sind sie gespeichert.' }),
+        el('div', { className: 'names' }, ...NAMES.filter(isNew).map((entry) => choice(entry, () => edit(entry))))),
+      button('Eigenes Wesen anlegen', () => edit({})),
       button('Abbrechen', closeDialog)));
 };
+
+const chooseEnemy = () => pickCreature('enemies', 'Neuer Kampf',
+  'Schaden deiner Mystlings bleibt. Power und Conditions werden bei beiden Spielern auf 0 gesetzt.',
+  state.enemies,
+  (enemy) => setOwn(startFight(state.own, enemy, crypto.randomUUID())));
 
 const askEndScenario = () => confirmDialog(
   'Szenario beenden?',
@@ -286,9 +337,10 @@ const removeCreature = (kind, creature) => confirmDialog(`${creature.name} lösc
 
 const renderCollection = () => {
   const entry = (kind) => (creature) => {
-    const card = el('article', { className: 'card' },
-      el('h3', { textContent: creature.name }),
+    const card = el('article', { className: 'card creature' },
+      el('div', { className: 'head' }, el('h3', { textContent: creature.name }), badge(creature)),
       el('p', { className: 'muted', textContent: [describe(creature), `Health ${creature.health}`, statLine(creature)].filter(Boolean).join(' · ') }));
+    card.dataset.element = creature.element;
     const row = el('div', { className: 'row' });
     if (kind === 'mystlings') {
       const active = state.own.mystlings.find((m) => m.id === creature.id);
@@ -306,10 +358,10 @@ const renderCollection = () => {
   $('collection').replaceChildren(
     el('h2', { textContent: `Mystlings (${state.own.mystlings.length} von ${MAX_MYSTLINGS} im Spiel)` }),
     ...state.mystlings.map(entry('mystlings')),
-    button('Mystling anlegen', () => editCreature('mystlings'), 'primary'),
+    button('Mystling anlegen', () => pickCreature('mystlings', 'Mystling anlegen', 'Fertige Werte stammen von offiziell abgebildeten Karten.', [], () => {}), 'primary'),
     el('h2', { textContent: 'Gegner' }),
     ...state.enemies.map(entry('enemies')),
-    button('Gegner anlegen', () => editCreature('enemies'), 'primary'));
+    button('Gegner anlegen', () => pickCreature('enemies', 'Gegner anlegen', 'Fertige Werte stammen von offiziell abgebildeten Karten.', [], () => {}), 'primary'));
 };
 
 // --- Verbindung -----------------------------------------------------------
