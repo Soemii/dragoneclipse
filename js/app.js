@@ -1,14 +1,14 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES } from './catalog.js?v=cbb62fa319';
-import { icon } from './icons.js?v=cbb62fa319';
+import { ELEMENTS, NAMES } from './catalog.js?v=aa173783fb';
+import { icon } from './icons.js?v=aa173783fb';
 import {
   KINDS, PURSE_LIMITS, available, changePurse, emptyLibrary, formatCatalog, isShared, merge, migrate, parseCatalog, parseKind, parseLibrary, purseTotals, put, remove, setQuest, settle, uniqueId, withQuest,
-} from './library.js?v=cbb62fa319';
+} from './library.js?v=aa173783fb';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario,
   enemyTotals, newOwn, parseOwn, remaining, replacePartner, resolveHit, startFight, toggleCorruption, zeroCounters,
-} from './state.js?v=cbb62fa319';
-import { connect, newCode, parseCode } from './sync.js?v=cbb62fa319';
+} from './state.js?v=aa173783fb';
+import { connect, newCode, parseCode } from './sync.js?v=aa173783fb';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const CATALOG_FILE = 'data/wesen.json';
@@ -346,11 +346,64 @@ const chooseEnemy = () => pickCreature('enemies', 'Neuer Kampf',
   creatures('enemies'),
   (enemy) => setOwn(startFight(state.own, enemy, crypto.randomUUID())));
 
+/** Sicherung als Datei. .txt, weil Chrome auf Android keine .json-Dateien teilt. */
+const backupButtons = (result) => {
+  const name = `dragoneclipse-${new Date().toISOString().slice(0, 10)}.txt`;
+  const file = new File([JSON.stringify({ library: state.library }, null, 2)], name, { type: 'text/plain' });
+  const share = button('Sicherung teilen', async () => {
+    try {
+      await navigator.share({ files: [file] });
+      result.textContent = 'Geteilt.';
+    } catch (error) {
+      if (error.name !== 'AbortError') result.textContent = 'Teilen geht hier nicht. Bitte herunterladen.';
+    }
+  }, 'primary');
+  // ponytail: Die URL wird nicht freigegeben, wenige KB bis zum Neuladen der Seite.
+  const download = el('a', { className: 'button', href: URL.createObjectURL(file), download: name, textContent: 'Sicherung herunterladen' });
+  return navigator.canShare?.({ files: [file] }) ? [share, download] : [download];
+};
+
+const backupResult = () => {
+  const result = el('p', { className: 'muted' });
+  result.setAttribute('role', 'status');
+  return result;
+};
+
+const scenarioEndedDialog = () => {
+  const result = backupResult();
+  openDialog('Szenario beendet',
+    el('p', { textContent: 'Sichert jetzt euren Spielstand, am besten außerhalb des Browsers, z. B. als Nachricht an euch beide. Eine Sicherung reicht für beide Handys.' }),
+    el('div', { className: 'stack' }, ...backupButtons(result), result, button('Fertig', closeDialog)));
+};
+
+const backupDialog = () => {
+  const result = backupResult();
+  const input = el('input', { type: 'file', accept: '.txt,.json,text/plain,application/json' });
+  input.onchange = async () => {
+    try {
+      const data = JSON.parse(await input.files[0].text());
+      if (!data?.library || typeof data.library !== 'object') throw new Error('library fehlt');
+      changeLibrary(merge(state.library, parseLibrary(data.library)));
+      const { silver, essence } = purseTotals(state.library);
+      result.textContent = `Geladen. Silver ${silver}, Essence ${essence}. Neuere Werte auf diesem Handy bleiben erhalten.`;
+    } catch (error) {
+      console.info('Sicherung nicht lesbar:', error.message);
+      result.textContent = 'Das ist keine lesbare Sicherung.';
+    }
+  };
+  openDialog('Spielstand sichern',
+    el('p', { textContent: 'Enthält Silver, Essence, erfüllte Quests und eure eigenen Wesen. Nicht enthalten sind Schaden und laufender Kampf.' }),
+    el('div', { className: 'stack' }, ...backupButtons(result), el('label', {}, 'Sicherung laden', input), result, button('Schließen', closeDialog)));
+};
+
 const askEndScenario = () => confirmDialog(
   'Szenario beenden?',
   'Deine Mystlings werden vollständig geheilt und der Kampf endet. Dein Mitspieler beendet das Szenario für seine Mystlings selbst. Silver und Essence bleiben hier gespeichert, die Marken können in die Schachtel. Equipment, Items und Secrets kommen hinter den Trenner „Inventory“.',
   'Beenden',
-  () => setOwn(endScenario(state.own, crypto.randomUUID())),
+  () => {
+    setOwn(endScenario(state.own, crypto.randomUUID()));
+    scenarioEndedDialog();
+  },
 );
 
 const chooseMystling = () => pickCreature('mystlings', 'Mystling wählen',
@@ -590,34 +643,6 @@ const exportDialog = () => {
       copy,
       el('a', { className: 'button', href: CATALOG_EDIT_URL, target: '_blank', rel: 'noopener', textContent: 'Datei auf GitHub bearbeiten' }),
       el('a', { className: 'button', href: url, download: 'wesen.json', textContent: 'Datei herunterladen' }),
-      button('Schließen', closeDialog)));
-  $('dialog').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
-};
-
-const backupDialog = () => {
-  const text = JSON.stringify({ library: state.library }, null, 2);
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  const result = el('p', { className: 'muted' });
-  result.setAttribute('role', 'status');
-  const input = el('input', { type: 'file', accept: '.json,application/json' });
-  input.onchange = async () => {
-    try {
-      const data = JSON.parse(await input.files[0].text());
-      if (!data?.library || typeof data.library !== 'object') throw new Error('library fehlt');
-      changeLibrary(merge(state.library, parseLibrary(data.library)));
-      const { silver, essence } = purseTotals(state.library);
-      result.textContent = `Geladen. Silver ${silver}, Essence ${essence}. Neuere Werte auf diesem Handy bleiben erhalten.`;
-    } catch (error) {
-      console.info('Sicherung nicht lesbar:', error.message);
-      result.textContent = 'Das ist keine lesbare Sicherung.';
-    }
-  };
-  openDialog('Spielstand sichern',
-    el('p', { textContent: 'Enthält Silver, Essence, erfüllte Quests und eure eigenen Wesen. Nicht enthalten sind Schaden und laufender Kampf.' }),
-    el('div', { className: 'stack' },
-      el('a', { className: 'button', href: url, download: `dragoneclipse-${new Date().toISOString().slice(0, 10)}.json`, textContent: 'Sicherung herunterladen' }),
-      el('label', {}, 'Sicherung laden', input),
-      result,
       button('Schließen', closeDialog)));
   $('dialog').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
 };
