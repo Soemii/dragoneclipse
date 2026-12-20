@@ -3,12 +3,17 @@
  * eigene Einträge. Jeder Eintrag trägt eine Revision: Beim Abgleich gewinnt die höhere,
  * bei Gleichstand entscheidet der Inhalt, damit beide Geräte dasselbe wählen.
  */
-import { STATS, parseCorruption, parseCreature } from './state.js?v=2fe7c8d1b5';
+import { STATS, parseCorruption, parseCreature } from './state.js?v=ed742a65d3';
 
 export const KINDS = Object.freeze(['mystlings', 'enemies', 'corruptions']);
 
-// Neben den Listen wird auch der Quest-Fortschritt geteilt. Er gehört nicht in die Repo-Liste.
-const SHARED = [...KINDS, 'quests'];
+/** Gemeinsamer Vorrat, begrenzt durch die Anzahl der Marken im Spiel. */
+export const PURSE_LIMITS = Object.freeze({ silver: 10, essence: 6 });
+const CURRENCIES = Object.keys(PURSE_LIMITS);
+const MAX_SHARE = 1_000_000;
+
+// Neben den Listen werden Quest-Fortschritt und Vorrat geteilt. Sie gehören nicht in die Repo-Liste.
+const SHARED = [...KINDS, 'quests', 'purse'];
 
 export const isShared = (kind) => SHARED.includes(kind);
 
@@ -37,7 +42,7 @@ const pickFields = (creature) => ({
   ...(creature.exalted && { exalted: creature.exalted }),
 });
 // Quest-Werte stehen vorn, damit sie gegen eine Kopie ohne sie gewinnen.
-const fingerprint = (entry) => JSON.stringify([entry.deleted, entry.exalted ?? null, pickFields(entry)]);
+const fingerprint = (entry) => JSON.stringify([entry.deleted, entry.exalted ?? null, pickFields(entry), entry.silver, entry.essence]);
 const sameValues = (a, b) => JSON.stringify(pickFields(a)) === JSON.stringify(pickFields(b));
 
 const replace = (library, kind, entry) => ({
@@ -59,6 +64,23 @@ export const remove = (library, kind, id) => {
 export const setQuest = (library, id, isDone) => {
   const rev = (library.quests.find((quest) => quest.id === id)?.rev ?? 0) + 1;
   return replace(library, 'quests', { id, rev, deleted: !isDone });
+};
+
+const sumShares = (shares, key) => shares.reduce((sum, share) => sum + share[key], 0);
+const clampPurse = (key, value) => Math.min(PURSE_LIMITS[key], Math.max(0, value));
+
+export const purseTotals = (library) => Object.fromEntries(
+  CURRENCIES.map((key) => [key, clampPurse(key, sumShares(library.purse, key))]),
+);
+
+/** Jedes Gerät ändert nur seinen Anteil. So zählen auch gleichzeitige Änderungen beider Geräte. */
+export const changePurse = (library, playerId, key, delta) => {
+  const total = purseTotals(library)[key];
+  const target = clampPurse(key, total + delta);
+  if (target === total) return library;
+  const own = library.purse.find(({ id }) => id === playerId) ?? { id: playerId, silver: 0, essence: 0, rev: 0, deleted: false };
+  const others = sumShares(library.purse.filter(({ id }) => id !== playerId), key);
+  return replace(library, 'purse', { ...own, [key]: target - others, rev: own.rev + 1 });
 };
 
 /** Mystling mit den Werten, die nach dem Quest-Fortschritt gerade gelten. */
@@ -89,8 +111,16 @@ export const available = (library, catalog, kind) => {
 
 const parseQuest = (data) => (typeof data?.id === 'string' && data.id && data.id.length <= MAX_ID ? { id: data.id } : null);
 
+const parseShare = (data) => {
+  const owner = parseQuest(data);
+  const isValid = owner && CURRENCIES.every((key) => Number.isInteger(data[key]) && Math.abs(data[key]) <= MAX_SHARE);
+  return isValid ? { ...owner, silver: data.silver, essence: data.essence } : null;
+};
+
+const PARSERS = { quests: parseQuest, purse: parseShare };
+
 export const parseEntry = (data, kind = 'enemies') => {
-  const creature = kind === 'quests' ? parseQuest(data) : parseKind(kind, data);
+  const creature = PARSERS[kind] ? PARSERS[kind](data) : parseKind(kind, data);
   if (!creature || !Number.isSafeInteger(data.rev) || data.rev < 1 || typeof data.deleted !== 'boolean') return null;
   return { ...creature, rev: data.rev, deleted: data.deleted };
 };

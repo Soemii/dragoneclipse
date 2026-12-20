@@ -17,7 +17,7 @@ Gespielt wird mit zwei Handys, die ohne eigenen Server synchron bleiben.
 
 ## Nicht-Ziele
 
-- Keine Kampagnenverwaltung (Silver, Essence, Items, Decks, Quests).
+- Keine Verwaltung von Items, Equipment, Secrets, Decks und Status-Bogen.
 - Keine vollständige Kartendatenbank. Mitgeliefert werden nur offiziell belegte
   Werte, für weitere Wesen nur die Namen.
 - Mehr als zwei Geräte, Login, Cloud-Speicher.
@@ -108,6 +108,15 @@ falls es selbst keine im Spiel hat. Der Gegnerschaden bleibt erhalten.
 - Ein Mystling kann zusätzlich die Werte nach erfüllter Quest tragen (`exalted`).
 - Der Fortschritt bleibt über Szenarien erhalten und wird zwischen den Geräten
   abgeglichen. Er wird nicht exportiert, weil er zur Kampagne gehört.
+
+## Vorrat und Sicherung
+
+- Silver (max. 10) und Essence (max. 6) gehören beiden Spielern gemeinsam und
+  bleiben über Szenarien erhalten. Die Marken werden nicht mehr gebraucht.
+- Jedes Gerät führt nur seinen Anteil, angezeigt wird die Summe. Beide Geräte
+  speichern alle Anteile.
+- Die Sicherungsdatei enthält die geteilten Daten. Laden gleicht ab wie ein
+  Mitspieler: Neuere Werte bleiben, doppeltes Laden ändert nichts.
 
 ## Verderbnis
 

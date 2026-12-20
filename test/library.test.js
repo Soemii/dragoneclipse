@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  available, emptyLibrary, formatCatalog, merge, migrate, parseCatalog, parseEntry, parseLibrary,
-  put, remove, setQuest, settle, slug, uniqueId, withQuest,
+  available, changePurse, emptyLibrary, formatCatalog, merge, migrate, parseCatalog, parseEntry, parseLibrary,
+  purseTotals, put, remove, setQuest, settle, slug, uniqueId, withQuest,
 } from '../js/library.js';
 
 const creature = (name, over = {}) => ({
@@ -160,4 +160,45 @@ test('bei gleicher Revision bleiben Quest-Werte gegenüber einer Kopie ohne sie 
   const stripped = put(emptyLibrary(), 'mystlings', creature('Luminesca'));
   assert.equal(merge(full, stripped), full);
   assert.deepEqual(merge(stripped, full), full);
+});
+
+const gain = (library, player, key, ...deltas) => deltas.reduce((current, delta) => changePurse(current, player, key, delta), library);
+
+test('Silver und Essence bleiben in den Grenzen des Spiels', () => {
+  const full = gain(gain(emptyLibrary(), 'a', 'silver', 99), 'a', 'essence', 99);
+  assert.deepEqual(purseTotals(full), { silver: 10, essence: 6 });
+  assert.deepEqual(purseTotals(gain(full, 'b', 'silver', -99)), { silver: 0, essence: 6 });
+  assert.equal(gain(full, 'a', 'silver', 1), full);
+});
+
+test('gleichzeitige Änderungen beider Geräte zählen beide', () => {
+  const start = gain(emptyLibrary(), 'a', 'silver', 5);
+  const a = gain(start, 'a', 'silver', 1);
+  const b = gain(start, 'b', 'silver', -3);
+  assert.equal(purseTotals(merge(a, b)).silver, 3);
+  assert.equal(purseTotals(merge(b, a)).silver, 3);
+});
+
+test('Silver stimmt auch nach langem Einnehmen und Ausgeben und übersteht das Speichern', () => {
+  let library = emptyLibrary();
+  for (let round = 0; round < 200; round += 1) library = gain(gain(library, 'a', 'silver', 10), 'b', 'silver', -10);
+  library = gain(library, 'b', 'silver', 4);
+  const stored = parseLibrary(JSON.parse(JSON.stringify(library)));
+  assert.deepEqual(stored, library);
+  assert.equal(purseTotals(stored).silver, 4);
+});
+
+test('ältere Sicherung überschreibt neueren Stand nicht, auf leerem Gerät stellt sie ihn her', () => {
+  const backup = gain(emptyLibrary(), 'a', 'silver', 5);
+  const now = gain(backup, 'a', 'silver', -2);
+  assert.equal(merge(now, backup), now);
+  assert.equal(purseTotals(merge(emptyLibrary(), backup)).silver, 5);
+});
+
+test('ungültige Beträge werden verworfen, Vorrat landet nicht in der Repo-Liste', () => {
+  const entry = { id: 'a', silver: 1, essence: 1, rev: 1, deleted: false };
+  for (const bad of [{ silver: 1.5 }, { essence: '3' }, { silver: 1e12 }, { id: '' }, { rev: 0 }]) {
+    assert.deepEqual(parseLibrary({ purse: [{ ...entry, ...bad }] }), emptyLibrary());
+  }
+  assert.ok(!formatCatalog(parseLibrary({ purse: [entry] }), catalog()).includes('silver'));
 });

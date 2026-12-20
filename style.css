@@ -152,6 +152,10 @@ dialog .stepper b { display: block; font-size: 1.4rem; line-height: 1.1; }
 
 .hint { margin-bottom: .8rem; color: var(--gold); }
 
+.purse { padding: .5rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--panel); }
+.purse b { display: block; font-size: 1.4rem; line-height: 1.1; color: var(--gold); }
+.purse button { padding-inline: .3rem; }
+
 /* Freie Kartenplätze */
 .slot { display: grid; place-content: center; justify-items: center; gap: 1rem; width: 100%; min-height: 9rem; border: 2px dashed var(--line); border-radius: 1rem; background: none; font-size: 1.05rem; }
 .slot:hover { border-color: var(--gold); }
@@ -185,7 +189,8 @@ canvas { display: block; width: min(17rem, 100%); margin: auto; border-radius: .
   nav button { min-height: 3.6rem; }
   main { padding-top: 2rem; }
   #game { grid-template-columns: minmax(19rem, 1fr) 2fr; gap: 2rem 1.5rem; }
-  .peer { grid-column: 1 / -1; }
+  .peer, .purse { grid-column: 1 / -1; }
+  .purse { justify-self: start; width: 24rem; }
   .peer .cards { grid-template-columns: repeat(auto-fill, minmax(19rem, 23rem)); }
   .slot { min-height: 25rem; }
   .slot.large { min-height: 25rem; }
