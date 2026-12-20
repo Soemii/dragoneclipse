@@ -8,7 +8,7 @@ App: https://soemii.github.io/dragoneclipse/
 
 ## Spielen
 
-1. In „Sammlung“ Mystlings und Gegner anlegen, bis zu zwei Mystlings wählen.
+1. In „Sammlung“ Mystlings und Gegner anlegen. Zu zweit wählt jeder einen Mystling, allein zwei.
 2. In „Verbinden“ auf einem Handy „Spiel starten“, mit dem anderen den QR-Code scannen.
 3. In „Spiel“ „Neuer Kampf“ tippen.
 

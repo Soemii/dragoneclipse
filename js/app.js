@@ -1,14 +1,14 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES } from './catalog.js?v=3686966dac';
-import { icon } from './icons.js?v=3686966dac';
+import { ELEMENTS, NAMES } from './catalog.js?v=2fe7c8d1b5';
+import { icon } from './icons.js?v=2fe7c8d1b5';
 import {
   KINDS, available, emptyLibrary, formatCatalog, isShared, merge, migrate, parseCatalog, parseKind, parseLibrary, put, remove, setQuest, settle, uniqueId, withQuest,
-} from './library.js?v=3686966dac';
+} from './library.js?v=2fe7c8d1b5';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario,
   enemyTotals, newOwn, parseOwn, remaining, replacePartner, resolveHit, startFight, toggleCorruption, zeroCounters,
-} from './state.js?v=3686966dac';
-import { connect, newCode, parseCode } from './sync.js?v=3686966dac';
+} from './state.js?v=2fe7c8d1b5';
+import { connect, newCode, parseCode } from './sync.js?v=2fe7c8d1b5';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const CATALOG_FILE = 'data/wesen.json';
@@ -81,6 +81,8 @@ let status = 'off';
 let link = null;
 let catalog = emptyLibrary();
 
+// Zu zweit führt jeder einen Mystling, allein spielt man mit zweien.
+const mystlingLimit = () => (state.room ? 1 : MAX_MYSTLINGS);
 const creatures = (kind) => available(state.library, catalog, kind);
 const party = () => creatures('mystlings').map((creature) => withQuest(state.library, creature));
 
@@ -351,7 +353,7 @@ const askEndScenario = () => confirmDialog(
 );
 
 const chooseMystling = () => pickCreature('mystlings', 'Mystling wählen',
-  'Bis zu zwei Mystlings nehmen am Szenario teil.',
+  state.room ? 'Zu zweit spielt jeder einen Mystling, mit verschiedenen Hauptelementen.' : 'Allein nimmst du zwei Mystlings mit ins Szenario.',
   party().filter(({ id }) => !state.own.mystlings.some((m) => m.id === id)),
   (creature) => toggleInPlay(creature));
 
@@ -497,9 +499,14 @@ const buildGame = () => {
     ...(enemy ? [button('Neuer Kampf', chooseEnemy, 'quiet')] : [])),
     area('mine', 'Meine Mystlings', [
       ...own.mystlings.map(mystlingCard),
-      ...Array.from({ length: MAX_MYSTLINGS - own.mystlings.length }, () => emptySlot('Mystling wählen', chooseMystling)),
+      ...Array.from({ length: Math.max(0, mystlingLimit() - own.mystlings.length) }, () => emptySlot('Mystling wählen', chooseMystling)),
     ], button('Szenario beenden', askEndScenario, 'quiet')),
   ];
+  if (own.mystlings.length > mystlingLimit()) {
+    areas[1].querySelector('.title').after(el('p', {
+      className: 'muted hint', textContent: 'Zu zweit spielt jeder nur einen Mystling. Nimm einen in der Sammlung über „Im Spiel“ heraus.',
+    }));
+  }
   if (peer?.mystlings.length) {
     areas.push(area('peer', 'Mitspieler', peer.mystlings.map(({ id, ...creature }) => creatureCard(creature,
       () => state.peer.mystlings.find((m) => m.id === id).counters))));
@@ -509,7 +516,7 @@ const buildGame = () => {
 
 const renderGame = () => {
   const withoutCounters = (player) => player && player.mystlings.map(({ counters, ...creature }) => creature);
-  const next = JSON.stringify([state.own.fight, withoutCounters(state.own), withoutCounters(state.peer)]);
+  const next = JSON.stringify([mystlingLimit(), state.own.fight, withoutCounters(state.own), withoutCounters(state.peer)]);
   if (next !== structure) {
     structure = next;
     buildGame();
@@ -578,7 +585,7 @@ const renderCollection = () => {
         ? confirmDialog(`${creature.name} aus dem Spiel nehmen?`, 'Der gespeicherte Schaden geht dabei verloren.', 'Herausnehmen', () => toggleInPlay(creature))
         : toggleInPlay(withQuest(state.library, creature))));
       toggle.setAttribute('aria-pressed', String(Boolean(active)));
-      toggle.disabled = !active && state.own.mystlings.length >= MAX_MYSTLINGS;
+      toggle.disabled = !active && state.own.mystlings.length >= mystlingLimit();
       row.append(toggle);
     }
     row.append(button('Bearbeiten', () => editCreature(kind, creature)));
@@ -599,7 +606,7 @@ const renderCollection = () => {
       ? el('div', { className: 'cards' }, ...creatures(kind).map(entry(kind)))
       : el('p', { className: 'muted', textContent: 'Noch leer.' }));
   $('collection').replaceChildren(
-    group('mystlings', `Mystlings (${state.own.mystlings.length}/${MAX_MYSTLINGS})`, 'Mystling anlegen'),
+    group('mystlings', `Mystlings (${state.own.mystlings.length}/${mystlingLimit()})`, 'Mystling anlegen'),
     group('enemies', 'Gegner', 'Gegner anlegen'),
     group('corruptions', 'Verderbnis', 'Karte anlegen'),
     el('section', {},
@@ -683,6 +690,7 @@ const enterRoom = (room) => {
   save();
   startLink();
   renderGame();
+  renderCollection();
   renderLink();
 };
 

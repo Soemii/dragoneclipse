@@ -150,6 +150,8 @@ dialog .stepper b { display: block; font-size: 1.4rem; line-height: 1.1; }
 .result { padding: .6rem 0; text-align: center; font-size: 1.1rem; font-weight: 600; }
 .result .muted { font-weight: 400; }
 
+.hint { margin-bottom: .8rem; color: var(--gold); }
+
 /* Freie Kartenplätze */
 .slot { display: grid; place-content: center; justify-items: center; gap: 1rem; width: 100%; min-height: 9rem; border: 2px dashed var(--line); border-radius: 1rem; background: none; font-size: 1.05rem; }
 .slot:hover { border-color: var(--gold); }
