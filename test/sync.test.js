@@ -27,7 +27,14 @@ class FakePeer extends Emitter {
 
   connections = [];
 
+  open = false;
+
   constructor() { super(); FakePeer.all.push(this); }
+
+  emit(name, value) {
+    if (name === 'open') this.open = true;
+    super.emit(name, value);
+  }
 
   connect() {
     const connection = new FakeConnection();
@@ -37,6 +44,7 @@ class FakePeer extends Emitter {
 
   destroy() {
     this.destroyed = true;
+    this.open = false;
     for (const connection of this.connections) connection.close();
     this.emit('close');
   }
@@ -65,7 +73,8 @@ const tickWithPings = (t, connection, seconds) => {
 test('nach fehlgeschlagenem erstem Versuch bleibt die zweite Verbindung bestehen', (t) => {
   const statuses = start(t);
   FakePeer.all[0].emit('open');
-  FakePeer.all[0].emit('error', new Error('peer-unavailable'));
+  FakePeer.all[0].open = false;
+  FakePeer.all[0].emit('error', new Error('network'));
   t.mock.timers.tick(3000);
   assert.equal(FakePeer.all.length, 2);
   FakePeer.all[1].emit('open');
@@ -85,6 +94,7 @@ test('geplanter Neuversuch entfällt, sobald die Verbindung doch noch steht', (t
   connection.emit('data', { type: 'state', own: {} });
   tickWithPings(t, connection, 30);
   assert.equal(FakePeer.all.length, 1);
+  assert.equal(FakePeer.all[0].connections.length, 1);
 });
 
 test('echter Abbruch führt weiterhin zu einem neuen Versuch', (t) => {
@@ -95,7 +105,7 @@ test('echter Abbruch führt weiterhin zu einem neuen Versuch', (t) => {
   connection.close();
   assert.equal(statuses.at(-1), 'connecting');
   t.mock.timers.tick(3000);
-  assert.equal(FakePeer.all.length, 2);
+  assert.equal(FakePeer.all[0].connections.length, 2);
 });
 
 test('abgewiesener Gast versucht es weiter und kommt rein, sobald Platz ist', (t) => {
@@ -103,10 +113,8 @@ test('abgewiesener Gast versucht es weiter und kommt rein, sobald Platz ist', (t
   FakePeer.all[0].emit('open');
   FakePeer.all[0].connections[0].emit('data', { type: 'rejected' });
   t.mock.timers.tick(3000);
-  assert.equal(FakePeer.all.length, 2);
   assert.deepEqual(statuses, ['connecting', 'rejected']);
-  FakePeer.all[1].emit('open');
-  FakePeer.all[1].connections[0].emit('data', { type: 'state', own: {} });
+  FakePeer.all[0].connections[1].emit('data', { type: 'state', own: {} });
   assert.equal(statuses.at(-1), 'connected');
 });
 
@@ -127,4 +135,46 @@ test('Host meldet, ob schon jemand verbunden ist, und verrät Abgewiesenen nicht
   FakePeer.all[0].emit('connection', third);
   third.emit('data', { type: 'state', own: {} });
   assert.equal(calls.at(-1), false);
+});
+
+test('antwortet der Vermittler gar nicht, folgt ein neuer Versuch', (t) => {
+  for (const role of ['guest', 'host']) {
+    start(t, { role });
+    t.mock.timers.tick(15000);
+    t.mock.timers.tick(3000);
+    assert.equal(FakePeer.all.length, 2, role);
+    t.mock.timers.reset();
+  }
+});
+
+test('wartender Host bleibt angemeldet', (t) => {
+  start(t, { role: 'host' });
+  FakePeer.all[0].emit('open');
+  t.mock.timers.tick(60000);
+  assert.equal(FakePeer.all.length, 1);
+});
+
+test('neue Versuche nutzen die bestehende Anmeldung beim Vermittler', (t) => {
+  start(t);
+  const [peer] = FakePeer.all;
+  peer.emit('open');
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    peer.emit('error', new Error('peer-unavailable'));
+    t.mock.timers.tick(3000);
+  }
+  assert.equal(FakePeer.all.length, 1);
+  assert.equal(peer.connections.length, 6);
+  assert.equal(peer.connections.filter(({ open }) => open).length, 1);
+});
+
+test('verspätete Nachricht eines aufgegebenen Versuchs wird ignoriert', (t) => {
+  const statuses = start(t);
+  const [peer] = FakePeer.all;
+  peer.emit('open');
+  peer.emit('error', new Error('peer-unavailable'));
+  t.mock.timers.tick(3000);
+  peer.connections[0].emit('data', { type: 'state', own: {} });
+  assert.ok(!statuses.includes('connected'));
+  peer.connections[1].emit('data', { type: 'state', own: {} });
+  assert.equal(statuses.at(-1), 'connected');
 });

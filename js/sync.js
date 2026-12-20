@@ -34,6 +34,7 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onH
   const isHost = role === 'host';
   let peer = null;
   let active = null;
+  let dialed = null;
   let lastSeen = 0;
   let retryTimer = null;
   let stopped = false;
@@ -55,7 +56,11 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onH
     if (stopped || retryTimer) return;
     retryTimer = setTimeout(() => {
       retryTimer = null;
-      open();
+      // Der Vermittler begrenzt neue Anmeldungen, daher eine bestehende weiter nutzen.
+      if (!isHost && peer?.open) {
+        if (!isRejected) onStatus('connecting');
+        dial();
+      } else open();
     }, RETRY_MS);
   };
 
@@ -116,10 +121,11 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onH
     if (message?.type === 'library') onEntries(message.kind, message.entries);
   };
 
-  // Meldungen eines bereits ersetzten Versuchs (owner) dürfen keinen Neuaufbau mehr auslösen.
+  // Meldungen eines bereits ersetzten Versuchs dürfen keinen Neuaufbau mehr auslösen.
   const attach = (connection, owner) => {
+    const isCurrent = () => owner === peer && (isHost || connection === dialed);
     const timeout = setTimeout(() => {
-      if (connection === active || owner !== peer) return;
+      if (connection === active || !isCurrent()) return;
       connection.close();
       if (!isHost) retry();
     }, CONNECT_MS);
@@ -130,15 +136,22 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onH
       sendLibrary(connection);
     });
     connection.on('data', (message) => {
-      if (owner === peer) receive(connection, message);
+      if (isCurrent()) receive(connection, message);
     });
     connection.on('close', () => {
       clearTimeout(timeout);
-      if (owner !== peer) return;
+      if (!isCurrent()) return;
       if (connection === active) lost(connection);
       else if (!isHost && !active) retry();
     });
     connection.on('error', () => connection.close());
+  };
+
+  const dial = () => {
+    const previous = dialed;
+    dialed = peer.connect(PREFIX + code, { serialization: 'json', reliable: true });
+    previous?.close();
+    attach(dialed, peer);
   };
 
   const open = () => {
@@ -152,10 +165,15 @@ export const connect = ({ role, code, getOwn, getLibrary, onPeer, onEntries, onH
     const options = { config: RTC_CONFIG };
     const current = isHost ? new window.Peer(PREFIX + code, options) : new window.Peer(options);
     peer = current;
+    // Antwortet der Vermittler gar nicht, käme weder 'open' noch 'error'.
+    const timeout = setTimeout(() => {
+      if (current === peer && !active) retry();
+    }, CONNECT_MS);
     current.on('open', () => {
+      clearTimeout(timeout);
       if (current !== peer) return;
       if (isHost) onStatus(active ? 'connected' : 'waiting');
-      else if (!active) attach(current.connect(PREFIX + code, { serialization: 'json', reliable: true }), current);
+      else if (!active) dial();
     });
     current.on('connection', (connection) => {
       if (isHost) attach(connection, current);
