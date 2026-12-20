@@ -115,6 +115,8 @@ falls es selbst keine im Spiel hat. Der Gegnerschaden bleibt erhalten.
   bleiben über Szenarien erhalten. Die Marken werden nicht mehr gebraucht.
 - Jedes Gerät führt nur seinen Anteil, angezeigt wird die Summe. Beide Geräte
   speichern alle Anteile.
+- „Szenario beenden“ bietet die Sicherung direkt an, wenn möglich über das
+  Teilen-Menü des Handys.
 - Die Sicherungsdatei enthält die geteilten Daten. Laden gleicht ab wie ein
   Mitspieler: Neuere Werte bleiben, doppeltes Laden ändert nichts.
 
