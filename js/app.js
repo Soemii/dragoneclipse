@@ -1,14 +1,14 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES } from './catalog.js?v=2fe7c8d1b5';
-import { icon } from './icons.js?v=2fe7c8d1b5';
+import { ELEMENTS, NAMES } from './catalog.js?v=ed742a65d3';
+import { icon } from './icons.js?v=ed742a65d3';
 import {
-  KINDS, available, emptyLibrary, formatCatalog, isShared, merge, migrate, parseCatalog, parseKind, parseLibrary, put, remove, setQuest, settle, uniqueId, withQuest,
-} from './library.js?v=2fe7c8d1b5';
+  KINDS, PURSE_LIMITS, available, changePurse, emptyLibrary, formatCatalog, isShared, merge, migrate, parseCatalog, parseKind, parseLibrary, purseTotals, put, remove, setQuest, settle, uniqueId, withQuest,
+} from './library.js?v=ed742a65d3';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario,
   enemyTotals, newOwn, parseOwn, remaining, replacePartner, resolveHit, startFight, toggleCorruption, zeroCounters,
-} from './state.js?v=2fe7c8d1b5';
-import { connect, newCode, parseCode } from './sync.js?v=2fe7c8d1b5';
+} from './state.js?v=ed742a65d3';
+import { connect, newCode, parseCode } from './sync.js?v=ed742a65d3';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const CATALOG_FILE = 'data/wesen.json';
@@ -116,6 +116,7 @@ const applyLibrary = (library) => {
   state.library = library;
   save();
   refreshInPlay();
+  renderGame();
   renderCollection();
 };
 
@@ -347,7 +348,7 @@ const chooseEnemy = () => pickCreature('enemies', 'Neuer Kampf',
 
 const askEndScenario = () => confirmDialog(
   'Szenario beenden?',
-  'Deine Mystlings werden vollständig geheilt und der Kampf endet. Dein Mitspieler beendet das Szenario für seine Mystlings selbst.',
+  'Deine Mystlings werden vollständig geheilt und der Kampf endet. Dein Mitspieler beendet das Szenario für seine Mystlings selbst. Silver und Essence bleiben hier gespeichert, die Marken können in die Schachtel. Equipment, Items und Secrets kommen hinter den Trenner „Inventory“.',
   'Beenden',
   () => setOwn(endScenario(state.own, crypto.randomUUID())),
 );
@@ -484,6 +485,26 @@ const mystlingCard = ({ id, counters, ...creature }) => {
   return card;
 };
 
+const purseBar = () => {
+  const stepper = (key, label) => {
+    const output = el('output');
+    const step = (delta) => {
+      const node = button(delta > 0 ? '+1' : '−1', () => changeLibrary(changePurse(state.library, state.own.playerId, key, delta)));
+      node.setAttribute('aria-label', `${label} ${delta > 0 ? '+1' : '−1'}`);
+      updaters.push(() => {
+        const total = purseTotals(state.library)[key];
+        node.disabled = delta > 0 ? total >= PURSE_LIMITS[key] : total <= 0;
+      });
+      return node;
+    };
+    updaters.push(() => { output.replaceChildren(label, el('b', { textContent: purseTotals(state.library)[key] })); });
+    return el('div', { className: 'stepper' }, step(-1), output, step(1));
+  };
+  const bar = el('section', { className: 'purse row' }, stepper('silver', 'Silver'), stepper('essence', 'Essence'));
+  bar.setAttribute('aria-label', 'Gemeinsamer Vorrat');
+  return bar;
+};
+
 const buildGame = () => {
   updaters = [];
   const { own, peer } = state;
@@ -511,7 +532,7 @@ const buildGame = () => {
     areas.push(area('peer', 'Mitspieler', peer.mystlings.map(({ id, ...creature }) => creatureCard(creature,
       () => state.peer.mystlings.find((m) => m.id === id).counters))));
   }
-  $('game').replaceChildren(...areas);
+  $('game').replaceChildren(purseBar(), ...areas);
 };
 
 const renderGame = () => {
@@ -573,6 +594,34 @@ const exportDialog = () => {
   $('dialog').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
 };
 
+const backupDialog = () => {
+  const text = JSON.stringify({ library: state.library }, null, 2);
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const result = el('p', { className: 'muted' });
+  result.setAttribute('role', 'status');
+  const input = el('input', { type: 'file', accept: '.json,application/json' });
+  input.onchange = async () => {
+    try {
+      const data = JSON.parse(await input.files[0].text());
+      if (!data?.library || typeof data.library !== 'object') throw new Error('library fehlt');
+      changeLibrary(merge(state.library, parseLibrary(data.library)));
+      const { silver, essence } = purseTotals(state.library);
+      result.textContent = `Geladen. Silver ${silver}, Essence ${essence}. Neuere Werte auf diesem Handy bleiben erhalten.`;
+    } catch (error) {
+      console.info('Sicherung nicht lesbar:', error.message);
+      result.textContent = 'Das ist keine lesbare Sicherung.';
+    }
+  };
+  openDialog('Spielstand sichern',
+    el('p', { textContent: 'Enthält Silver, Essence, erfüllte Quests und eure eigenen Wesen. Nicht enthalten sind Schaden und laufender Kampf.' }),
+    el('div', { className: 'stack' },
+      el('a', { className: 'button', href: url, download: `dragoneclipse-${new Date().toISOString().slice(0, 10)}.json`, textContent: 'Sicherung herunterladen' }),
+      el('label', {}, 'Sicherung laden', input),
+      result,
+      button('Schließen', closeDialog)));
+  $('dialog').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
+};
+
 const renderCollection = () => {
   const entry = (kind) => (creature) => {
     const { card } = kind === 'corruptions'
@@ -609,6 +658,9 @@ const renderCollection = () => {
     group('mystlings', `Mystlings (${state.own.mystlings.length}/${mystlingLimit()})`, 'Mystling anlegen'),
     group('enemies', 'Gegner', 'Gegner anlegen'),
     group('corruptions', 'Verderbnis', 'Karte anlegen'),
+    el('section', {},
+      el('div', { className: 'title' }, el('h2', { textContent: 'Spielstand' }), button('Sichern oder laden', backupDialog, 'quiet')),
+      el('p', { className: 'muted', textContent: 'Silver, Essence, Quests und eigene Wesen als Datei, falls ein Browser seine Daten löscht.' })),
     el('section', {},
       el('div', { className: 'title' }, el('h2', { textContent: 'Liste exportieren' }), button('Exportieren', exportDialog, 'quiet')),
       el('p', { className: 'muted', textContent: 'Alle Mystlings, Gegner und Verderbnis-Karten als Datei für das Repo.' })));
@@ -785,6 +837,8 @@ const keepAwake = async () => {
 
 for (const tab of document.querySelectorAll('[data-view]')) tab.onclick = () => show(tab.dataset.view);
 document.addEventListener('click', keepAwake);
+// Bittet den Browser, den Spielstand nicht von sich aus aufzuräumen.
+document.addEventListener('click', () => navigator.storage?.persist?.().catch(() => {}), { once: true });
 document.addEventListener('visibilitychange', keepAwake);
 window.addEventListener('hashchange', joinFromHash);
 

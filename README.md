@@ -12,6 +12,9 @@ App: https://soemii.github.io/dragoneclipse/
 2. In „Verbinden“ auf einem Handy „Spiel starten“, mit dem anderen den QR-Code scannen.
 3. In „Spiel“ „Neuer Kampf“ tippen.
 
+Silver und Essence stehen oben in „Spiel“ und bleiben zwischen Szenarien erhalten.
+Eine Sicherungsdatei gibt es in „Sammlung“ unter „Spielstand“.
+
 Die Sammlung gleicht sich zwischen verbundenen Handys ab. Alle Daten liegen im
 Browser der Handys, nicht auf einem Server.
 
