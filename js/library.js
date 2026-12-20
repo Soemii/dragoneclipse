@@ -3,7 +3,7 @@
  * eigene Einträge. Jeder Eintrag trägt eine Revision: Beim Abgleich gewinnt die höhere,
  * bei Gleichstand entscheidet der Inhalt, damit beide Geräte dasselbe wählen.
  */
-import { STATS, parseCorruption, parseCreature } from './state.js?v=3686966dac';
+import { STATS, parseCorruption, parseCreature } from './state.js?v=2fe7c8d1b5';
 
 export const KINDS = Object.freeze(['mystlings', 'enemies', 'corruptions']);
 

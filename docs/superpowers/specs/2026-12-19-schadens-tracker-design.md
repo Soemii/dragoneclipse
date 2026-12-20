@@ -57,7 +57,7 @@ Zahlen und Elemente sind Beispiele, keine geprüften Kartenwerte.
 
 **Sammlung:** Mystlings und Gegner anlegen, bearbeiten, löschen. Felder: Name,
 Hauptelement, optionales Zweitelement, Willpower, Defense, Health, Strength,
-Swiftness. Im Spiel werden bis zu zwei eigene Mystlings gewählt.
+Swiftness. Zu zweit wählt jeder einen Mystling, allein zwei.
 
 **Verbinden:** Spieler 1 tippt „Spiel starten“ und zeigt QR-Code und Raumcode.
 Spieler 2 scannt mit der normalen Kamera-App oder tippt den Code ein.
