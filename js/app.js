@@ -1,14 +1,14 @@
 import qrcode from '../vendor/qrcode-generator-2.0.4.mjs';
-import { ELEMENTS, NAMES } from './catalog.js?v=aa173783fb';
-import { icon } from './icons.js?v=aa173783fb';
+import { ELEMENTS, NAMES } from './catalog.js?v=6389e1b06f';
+import { icon } from './icons.js?v=6389e1b06f';
 import {
   KINDS, PURSE_LIMITS, available, changePurse, emptyLibrary, formatCatalog, isShared, merge, migrate, parseCatalog, parseKind, parseLibrary, purseTotals, put, remove, setQuest, settle, uniqueId, withQuest,
-} from './library.js?v=aa173783fb';
+} from './library.js?v=6389e1b06f';
 import {
   LIMITS, MAX_MYSTLINGS, STATS, adoptPeer, changeEnemy, changeMystling, corruptedEnemy, endScenario,
   enemyTotals, newOwn, parseOwn, remaining, replacePartner, resolveHit, startFight, toggleCorruption, zeroCounters,
-} from './state.js?v=aa173783fb';
-import { connect, newCode, parseCode } from './sync.js?v=aa173783fb';
+} from './state.js?v=6389e1b06f';
+import { connect, newCode, parseCode } from './sync.js?v=6389e1b06f';
 
 const STORAGE_KEY = 'dragoneclipse-tracker';
 const CATALOG_FILE = 'data/wesen.json';
@@ -17,7 +17,7 @@ const LABELS = {
   willpower: 'Willpower', defense: 'Defense', health: 'Health', strength: 'Strength', swiftness: 'Swiftness',
   power: 'Power', burn: 'Burn', slow: 'Slow', weak: 'Weak', silence: 'Silence',
 };
-const KIND_NAMES = { mystlings: 'Mystling', enemies: 'Gegner', corruptions: 'Verderbnis' };
+const KIND_NAMES = { creatures: 'Wesen', corruptions: 'Verderbnis' };
 const STATUS = {
   off: 'Nicht verbunden',
   connecting: 'Verbinde …',
@@ -84,7 +84,7 @@ let catalog = emptyLibrary();
 // Zu zweit führt jeder einen Mystling, allein spielt man mit zweien.
 const mystlingLimit = () => (state.room ? 1 : MAX_MYSTLINGS);
 const creatures = (kind) => available(state.library, catalog, kind);
-const party = () => creatures('mystlings').map((creature) => withQuest(state.library, creature));
+const party = () => creatures('creatures').map((creature) => withQuest(state.library, creature));
 
 const save = () => {
   try {
@@ -208,7 +208,7 @@ const editCreature = (kind, existing, onSaved = () => {}, draft = {}) => {
 
 /** Werte der Karte nach erfüllter Quest, einmal einzutragen und danach nur noch umzuschalten. */
 const questDialog = (id, onSaved = (library) => library) => {
-  const creature = creatures('mystlings').find((entry) => entry.id === id);
+  const creature = creatures('creatures').find((entry) => entry.id === id);
   const values = creature.exalted ?? creature;
   const form = el('form', {},
     el('p', { className: 'muted', textContent: 'Werte der umgedrehten Karte (Seite B, Exalted). Die bisherigen Werte bleiben erhalten.' }),
@@ -223,7 +223,7 @@ const questDialog = (id, onSaved = (library) => library) => {
     const data = new FormData(form);
     const exalted = Object.fromEntries(STATS.map((key) => [key, Number(data.get(key))]));
     closeDialog();
-    changeLibrary(onSaved(put(state.library, 'mystlings', { ...creature, exalted })));
+    changeLibrary(onSaved(put(state.library, 'creatures', { ...creature, exalted })));
   };
   openDialog(`Quest: ${creature.name}`, form);
 };
@@ -341,9 +341,9 @@ const pickCreature = (kind, title, hint, owned, onPick) => {
       button('Abbrechen', closeDialog)));
 };
 
-const chooseEnemy = () => pickCreature('enemies', 'Neuer Kampf',
+const chooseEnemy = () => pickCreature('creatures', 'Neuer Kampf',
   'Schaden deiner Mystlings bleibt. Power und Conditions werden bei beiden Spielern auf 0 gesetzt.',
-  creatures('enemies'),
+  creatures('creatures'),
   (enemy) => setOwn(startFight(state.own, enemy, crypto.randomUUID())));
 
 /** Sicherung als Datei. .txt, weil Chrome auf Android keine .json-Dateien teilt. */
@@ -406,7 +406,7 @@ const askEndScenario = () => confirmDialog(
   },
 );
 
-const chooseMystling = () => pickCreature('mystlings', 'Mystling wählen',
+const chooseMystling = () => pickCreature('creatures', 'Mystling wählen',
   state.room ? 'Zu zweit spielt jeder einen Mystling, mit verschiedenen Hauptelementen.' : 'Allein nimmst du zwei Mystlings mit ins Szenario.',
   party().filter(({ id }) => !state.own.mystlings.some((m) => m.id === id)),
   (creature) => toggleInPlay(creature));
@@ -522,7 +522,7 @@ const mystlingCard = ({ id, counters, ...creature }) => {
     () => state.own.mystlings.find((m) => m.id === id).counters,
     (key, delta) => setOwn(changeMystling(state.own, id, key, delta)));
   const quest = button('Quest erfüllt', () => {
-    const isKnown = creatures('mystlings').some((entry) => entry.id === id);
+    const isKnown = creatures('creatures').some((entry) => entry.id === id);
     if (creature.exalted) changeLibrary(setQuest(state.library, id, !creature.isExalted));
     else if (isKnown) questDialog(id, (library) => setQuest(library, id, true));
     else warn(`${creature.name} ist nicht mehr in der Sammlung.`);
@@ -619,7 +619,7 @@ const removeCreature = (kind, creature, inRepo) => confirmDialog(
   inRepo ? 'Zurücksetzen' : 'Löschen',
   () => {
     changeLibrary(remove(state.library, kind, creature.id));
-    if (kind === 'mystlings' && !inRepo) {
+    if (kind === 'creatures' && !inRepo) {
       setOwn({ ...state.own, mystlings: state.own.mystlings.filter((m) => m.id !== creature.id) });
       renderCollection();
     }
@@ -651,11 +651,11 @@ const renderCollection = () => {
   const entry = (kind) => (creature) => {
     const { card } = kind === 'corruptions'
       ? { card: el('article', { className: 'creature corruption' }, el('h3', { textContent: creature.name }), el('p', { textContent: effect(creature) })) }
-      : creatureFace(kind === 'mystlings' ? withQuest(state.library, creature) : creature);
+      : creatureFace(kind === 'creatures' ? withQuest(state.library, creature) : creature);
     const row = el('div', { className: 'row controls' });
-    if (kind === 'mystlings') {
+    if (kind === 'creatures') {
       const active = state.own.mystlings.find((m) => m.id === creature.id);
-      const toggle = button(active ? 'Im Spiel' : 'Wählen', () => (active?.counters.damage
+      const toggle = button(active ? 'Im Spiel' : 'Als Mystling', () => (active?.counters.damage
         ? confirmDialog(`${creature.name} aus dem Spiel nehmen?`, 'Der gespeicherte Schaden geht dabei verloren.', 'Herausnehmen', () => toggleInPlay(creature))
         : toggleInPlay(withQuest(state.library, creature))));
       toggle.setAttribute('aria-pressed', String(Boolean(active)));
@@ -663,7 +663,7 @@ const renderCollection = () => {
       row.append(toggle);
     }
     row.append(button('Bearbeiten', () => editCreature(kind, creature)));
-    if (kind === 'mystlings') row.append(button('Quest-Werte', () => questDialog(creature.id)));
+    if (kind === 'creatures') row.append(button('Quest-Werte', () => questDialog(creature.id)));
     if (state.library[kind].some(({ id, deleted }) => id === creature.id && !deleted)) {
       const inRepo = catalog[kind].some(({ id }) => id === creature.id);
       row.append(button(inRepo ? 'Zurücksetzen' : 'Löschen', () => removeCreature(kind, creature, inRepo)));
@@ -680,15 +680,14 @@ const renderCollection = () => {
       ? el('div', { className: 'cards' }, ...creatures(kind).map(entry(kind)))
       : el('p', { className: 'muted', textContent: 'Noch leer.' }));
   $('collection').replaceChildren(
-    group('mystlings', `Mystlings (${state.own.mystlings.length}/${mystlingLimit()})`, 'Mystling anlegen'),
-    group('enemies', 'Gegner', 'Gegner anlegen'),
+    group('creatures', `Wesen · im Spiel ${state.own.mystlings.length}/${mystlingLimit()}`, 'Wesen anlegen'),
     group('corruptions', 'Verderbnis', 'Karte anlegen'),
     el('section', {},
       el('div', { className: 'title' }, el('h2', { textContent: 'Spielstand' }), button('Sichern oder laden', backupDialog, 'quiet')),
       el('p', { className: 'muted', textContent: 'Silver, Essence, Quests und eigene Wesen als Datei, falls ein Browser seine Daten löscht.' })),
     el('section', {},
       el('div', { className: 'title' }, el('h2', { textContent: 'Liste exportieren' }), button('Exportieren', exportDialog, 'quiet')),
-      el('p', { className: 'muted', textContent: 'Alle Mystlings, Gegner und Verderbnis-Karten als Datei für das Repo.' })));
+      el('p', { className: 'muted', textContent: 'Alle Wesen und Verderbnis-Karten als Datei für das Repo.' })));
 };
 
 // --- Verbindung -----------------------------------------------------------

@@ -9,43 +9,43 @@ const creature = (name, over = {}) => ({
   id: slug(name), name, element: 'Earth', subtype: '',
   willpower: 0, defense: 0, health: 10, strength: 2, swiftness: 1, ...over,
 });
-const catalog = (...enemies) => ({ mystlings: [], enemies, corruptions: [] });
+const catalog = (...creatures) => ({ creatures, corruptions: [] });
 const health = (library, list = catalog()) => Object.fromEntries(
-  available(library, list, 'enemies').map((entry) => [entry.name, entry.health]),
+  available(library, list, 'creatures').map((entry) => [entry.name, entry.health]),
 );
 
 test('beide Geräte kommen unabhängig von der Reihenfolge zum selben Stand', () => {
-  const start = put(emptyLibrary(), 'enemies', creature('Umbra'));
-  const a = put(start, 'enemies', creature('Umbra', { health: 20 }));
-  const b = put(put(start, 'enemies', creature('Umbra', { health: 30 })), 'enemies', creature('Siren'));
+  const start = put(emptyLibrary(), 'creatures', creature('Umbra'));
+  const a = put(start, 'creatures', creature('Umbra', { health: 20 }));
+  const b = put(put(start, 'creatures', creature('Umbra', { health: 30 })), 'creatures', creature('Siren'));
   assert.deepEqual(health(merge(a, b)), health(merge(b, a)));
   assert.equal(Object.keys(health(merge(a, b))).length, 2);
 });
 
 test('neuere Änderung gewinnt gegen ältere', () => {
-  const old = put(emptyLibrary(), 'enemies', creature('Umbra'));
-  const fresh = put(old, 'enemies', creature('Umbra', { health: 20 }));
+  const old = put(emptyLibrary(), 'creatures', creature('Umbra'));
+  const fresh = put(old, 'creatures', creature('Umbra', { health: 20 }));
   assert.deepEqual(health(merge(old, fresh)), { Umbra: 20 });
   assert.equal(merge(fresh, old), fresh);
 });
 
 test('Gelöschtes kommt durch einen alten Stand nicht zurück', () => {
-  const old = put(emptyLibrary(), 'enemies', creature('Umbra'));
-  const deleted = remove(old, 'enemies', 'umbra');
+  const old = put(emptyLibrary(), 'creatures', creature('Umbra'));
+  const deleted = remove(old, 'creatures', 'umbra');
   assert.deepEqual(health(merge(deleted, old)), {});
   assert.deepEqual(health(merge(old, deleted)), {});
-  assert.deepEqual(health(put(deleted, 'enemies', creature('Umbra', { health: 5 }))), { Umbra: 5 });
+  assert.deepEqual(health(put(deleted, 'creatures', creature('Umbra', { health: 5 }))), { Umbra: 5 });
 });
 
 test('eigener Eintrag überschreibt die Repo-Liste, Löschen stellt sie wieder her', () => {
   const list = catalog(creature('Golomo', { health: 24 }));
-  const changed = put(emptyLibrary(), 'enemies', creature('Golomo', { health: 30 }));
+  const changed = put(emptyLibrary(), 'creatures', creature('Golomo', { health: 30 }));
   assert.deepEqual(health(changed, list), { Golomo: 30 });
-  assert.deepEqual(health(remove(changed, 'enemies', 'golomo'), list), { Golomo: 24 });
+  assert.deepEqual(health(remove(changed, 'creatures', 'golomo'), list), { Golomo: 24 });
 });
 
 test('ins Repo übernommene Einträge folgen danach der Repo-Liste, auch beim Mitspieler', () => {
-  const typed = put(emptyLibrary(), 'enemies', creature('Umbra', { health: 20 }));
+  const typed = put(emptyLibrary(), 'creatures', creature('Umbra', { health: 20 }));
   const settled = settle(typed, catalog(creature('Umbra', { health: 20 })));
   const corrected = catalog(creature('Umbra', { health: 22 }));
   assert.deepEqual(health(settled, corrected), { Umbra: 22 });
@@ -54,31 +54,31 @@ test('ins Repo übernommene Einträge folgen danach der Repo-Liste, auch beim Mi
 });
 
 test('auch umbenannte Einträge werden nach dem Export wiedererkannt', () => {
-  const renamed = put(emptyLibrary(), 'enemies', creature('Golomo alt', { id: 'golomo' }));
+  const renamed = put(emptyLibrary(), 'creatures', creature('Golomo alt', { id: 'golomo' }));
   const list = parseCatalog(JSON.parse(formatCatalog(renamed, catalog()))).lists;
-  assert.deepEqual(available(settle(renamed, list), list, 'enemies').map(({ id }) => id), ['golomo-alt']);
+  assert.deepEqual(available(settle(renamed, list), list, 'creatures').map(({ id }) => id), ['golomo-alt']);
 });
 
 test('abweichende eigene Werte bleiben beim Abgleich mit der Repo-Liste erhalten', () => {
-  const typed = put(emptyLibrary(), 'enemies', creature('Umbra', { health: 20 }));
+  const typed = put(emptyLibrary(), 'creatures', creature('Umbra', { health: 20 }));
   assert.equal(settle(typed, catalog(creature('Umbra', { health: 22 }))), typed);
 });
 
 test('Export lässt sich unverändert als Repo-Liste laden', () => {
   const list = catalog(creature('Golomo'));
-  const library = put(put(emptyLibrary(), 'enemies', creature('Umbra')), 'mystlings', creature('Bolb'));
+  const library = put(put(emptyLibrary(), 'creatures', creature('Umbra')), 'creatures', creature('Bolb'));
   const text = formatCatalog(library, list);
   const { lists, problems } = parseCatalog(JSON.parse(text));
   assert.deepEqual(problems, []);
-  assert.deepEqual(lists.enemies, available(library, list, 'enemies'));
-  assert.deepEqual(lists.mystlings, available(library, list, 'mystlings'));
+  assert.deepEqual(lists.creatures, available(library, list, 'creatures'));
+  assert.deepEqual(lists.creatures, available(library, list, 'creatures'));
   assert.ok(!text.includes('"rev"') && !text.includes('"id"'));
 });
 
 test('Repo-Liste: Fehler werden benannt, gültige Einträge bleiben', () => {
   const { id, element, subtype, ...minimal } = creature('Umbra');
-  const { lists, problems } = parseCatalog({ enemies: [minimal, { name: 'Siren' }, minimal] });
-  assert.deepEqual(lists.enemies.map(({ name }) => name), ['Umbra']);
+  const { lists, problems } = parseCatalog({ creatures: [minimal, { name: 'Siren' }, minimal] });
+  assert.deepEqual(lists.creatures.map(({ name }) => name), ['Umbra']);
   assert.deepEqual(problems, ['Siren', 'Umbra']);
   assert.deepEqual(parseCatalog(null).lists, emptyLibrary());
 });
@@ -86,17 +86,17 @@ test('Repo-Liste: Fehler werden benannt, gültige Einträge bleiben', () => {
 test('Daten der Vorversion werden übernommen, gleiche Namen gehen nicht verloren', () => {
   const old = { mystlings: [creature('Bolb', { id: 'u1' }), creature('bolb', { id: 'u2', health: 12 })], enemies: [] };
   const { library, ids } = migrate(old);
-  assert.equal(available(library, catalog(), 'mystlings').length, 2);
+  assert.equal(available(library, catalog(), 'creatures').length, 2);
   assert.deepEqual([ids.get('u1'), ids.get('u2')], ['bolb', 'bolb-2']);
 });
 
 test('fremde Einträge werden geprüft', () => {
-  const [entry] = put(emptyLibrary(), 'enemies', creature('Umbra')).enemies;
+  const [entry] = put(emptyLibrary(), 'creatures', creature('Umbra')).creatures;
   assert.deepEqual(parseEntry(JSON.parse(JSON.stringify(entry))), entry);
   for (const bad of [null, {}, { ...entry, rev: 0 }, { ...entry, rev: 1.5 }, { ...entry, deleted: 'ja' }, { ...entry, health: -1 }]) {
     assert.equal(parseEntry(bad), null);
   }
-  assert.deepEqual(parseLibrary({ enemies: [entry, null] }), { ...emptyLibrary(), enemies: [entry] });
+  assert.deepEqual(parseLibrary({ creatures: [entry, null] }), { ...emptyLibrary(), creatures: [entry] });
 });
 
 test('lange Namen ergeben gültige, eindeutige IDs', () => {
@@ -109,7 +109,7 @@ test('Verderbnis darf Health 0 haben und wird ohne Element exportiert', () => {
   const card = creature('Wild', { element: '', health: 0 });
   const library = put(emptyLibrary(), 'corruptions', card);
   assert.deepEqual(parseLibrary(library), library);
-  assert.equal(parseLibrary({ enemies: library.corruptions }).enemies.length, 0);
+  assert.equal(parseLibrary({ creatures: library.corruptions }).creatures.length, 0);
   const text = formatCatalog(library, catalog());
   assert.ok(!text.includes('element'));
   assert.deepEqual(parseCatalog(JSON.parse(text)).lists.corruptions, [card]);
@@ -119,7 +119,7 @@ const exalted = { willpower: 0, defense: 1, health: 28, strength: 3, swiftness: 
 
 test('erfüllte Quest ersetzt die Werte, zurückgenommen gelten wieder die alten', () => {
   const lumi = creature('Luminesca', { exalted });
-  let library = put(emptyLibrary(), 'mystlings', lumi);
+  let library = put(emptyLibrary(), 'creatures', lumi);
   assert.equal(withQuest(library, lumi), lumi);
   library = setQuest(library, lumi.id, true);
   assert.deepEqual(withQuest(library, lumi), { ...lumi, ...exalted, isExalted: true });
@@ -141,23 +141,23 @@ test('Quest-Fortschritt gleicht sich ab, ein alter Stand setzt ihn nicht zurück
 
 test('Quest-Werte werden exportiert, der Fortschritt nicht', () => {
   const lumi = creature('Luminesca', { exalted });
-  const library = setQuest(put(emptyLibrary(), 'mystlings', lumi), lumi.id, true);
+  const library = setQuest(put(emptyLibrary(), 'creatures', lumi), lumi.id, true);
   const text = formatCatalog(library, catalog());
   const { lists, problems } = parseCatalog(JSON.parse(text));
-  assert.deepEqual([lists.mystlings, problems], [[lumi], []]);
+  assert.deepEqual([lists.creatures, problems], [[lumi], []]);
   assert.ok(!text.includes('quests') && !text.includes('isExalted'));
   const settled = settle(library, lists);
-  assert.equal(withQuest(settled, available(settled, lists, 'mystlings')[0]).health, 28);
+  assert.equal(withQuest(settled, available(settled, lists, 'creatures')[0]).health, 28);
 });
 
 test('geänderte Quest-Werte gelten als Abweichung vom Repo', () => {
-  const library = put(emptyLibrary(), 'mystlings', creature('Luminesca', { exalted }));
-  assert.equal(settle(library, { ...catalog(), mystlings: [creature('Luminesca')] }), library);
+  const library = put(emptyLibrary(), 'creatures', creature('Luminesca', { exalted }));
+  assert.equal(settle(library, { ...catalog(), creatures: [creature('Luminesca')] }), library);
 });
 
 test('bei gleicher Revision bleiben Quest-Werte gegenüber einer Kopie ohne sie erhalten', () => {
-  const full = put(emptyLibrary(), 'mystlings', creature('Luminesca', { exalted }));
-  const stripped = put(emptyLibrary(), 'mystlings', creature('Luminesca'));
+  const full = put(emptyLibrary(), 'creatures', creature('Luminesca', { exalted }));
+  const stripped = put(emptyLibrary(), 'creatures', creature('Luminesca'));
   assert.equal(merge(full, stripped), full);
   assert.deepEqual(merge(stripped, full), full);
 });
@@ -201,4 +201,37 @@ test('ungültige Beträge werden verworfen, Vorrat landet nicht in der Repo-List
     assert.deepEqual(parseLibrary({ purse: [{ ...entry, ...bad }] }), emptyLibrary());
   }
   assert.ok(!formatCatalog(parseLibrary({ purse: [entry] }), catalog()).includes('silver'));
+});
+
+const stored = (kind, ...creatures) => JSON.parse(JSON.stringify(
+  creatures.reduce((library, entry) => put(library, 'creatures', entry), emptyLibrary()).creatures,
+)).map((entry) => [kind, entry]);
+const legacy = (...pairs) => pairs.flat().reduce((data, [kind, entry]) => ({ ...data, [kind]: [...(data[kind] ?? []), entry] }), {});
+
+test('getrennte Listen der Vorversion werden eine, gleiche Wesen nur einmal und mit Quest-Werten', () => {
+  const lumi = creature('Luminesca', { exalted });
+  const library = parseLibrary(legacy(stored('enemies', creature('Luminesca')), stored('mystlings', lumi)));
+  assert.deepEqual(available(library, catalog(), 'creatures'), [lumi]);
+});
+
+test('gleicher Name mit anderen Werten bleibt als "Name 2" erhalten, auf beiden Geräten gleich', () => {
+  const data = legacy(stored('mystlings', creature('Firple')), stored('enemies', creature('Firple', { health: 20 })));
+  const library = parseLibrary(data);
+  assert.deepEqual(health(library), { Firple: 10, 'Firple 2': 20 });
+  assert.deepEqual(library.creatures.map(({ id }) => id), ['firple', 'firple-2']);
+  assert.deepEqual(parseLibrary(JSON.parse(JSON.stringify(data))), library);
+});
+
+test('gelöschter Mystling verdrängt den gleichnamigen Gegner nicht', () => {
+  const [[, entry]] = stored('enemies', creature('Umbra'));
+  const deleted = { ...entry, rev: 2, deleted: true };
+  assert.deepEqual(health(parseLibrary({ mystlings: [deleted], enemies: [entry] })), { Umbra: 10 });
+  assert.deepEqual(health(parseLibrary({ mystlings: [entry], enemies: [deleted] })), { Umbra: 10 });
+});
+
+test('Vorversion ohne Sammlung: gleiches Wesen in beiden Listen wird ein Eintrag', () => {
+  const old = { mystlings: [creature('Bolb', { id: 'u1' })], enemies: [creature('Bolb', { id: 'u2' })] };
+  const { library, ids } = migrate(old);
+  assert.equal(available(library, catalog(), 'creatures').length, 1);
+  assert.deepEqual([ids.get('u1'), ids.get('u2')], ['bolb', 'bolb']);
 });

@@ -3,9 +3,12 @@
  * eigene Einträge. Jeder Eintrag trägt eine Revision: Beim Abgleich gewinnt die höhere,
  * bei Gleichstand entscheidet der Inhalt, damit beide Geräte dasselbe wählen.
  */
-import { STATS, parseCorruption, parseCreature } from './state.js?v=aa173783fb';
+import { STATS, parseCorruption, parseCreature } from './state.js?v=6389e1b06f';
 
-export const KINDS = Object.freeze(['mystlings', 'enemies', 'corruptions']);
+// Mystlings und Gegner haben dieselben Werte. Erst im Kampf entscheidet sich die Rolle.
+export const KINDS = Object.freeze(['creatures', 'corruptions']);
+// Die Vorversion führte beide Rollen in getrennten Listen.
+const LEGACY = ['mystlings', 'enemies'];
 
 /** Gemeinsamer Vorrat, begrenzt durch die Anzahl der Marken im Spiel. */
 export const PURSE_LIMITS = Object.freeze({ silver: 10, essence: 6 });
@@ -15,7 +18,7 @@ const MAX_SHARE = 1_000_000;
 // Neben den Listen werden Quest-Fortschritt und Vorrat geteilt. Sie gehören nicht in die Repo-Liste.
 const SHARED = [...KINDS, 'quests', 'purse'];
 
-export const isShared = (kind) => SHARED.includes(kind);
+export const isShared = (kind) => SHARED.includes(kind) || LEGACY.includes(kind);
 
 const FIELDS = ['name', 'element', 'subtype', ...STATS];
 const MAX_ID = 60;
@@ -44,6 +47,7 @@ const pickFields = (creature) => ({
 // Quest-Werte stehen vorn, damit sie gegen eine Kopie ohne sie gewinnen.
 const fingerprint = (entry) => JSON.stringify([entry.deleted, entry.exalted ?? null, pickFields(entry), entry.silver, entry.essence]);
 const sameValues = (a, b) => JSON.stringify(pickFields(a)) === JSON.stringify(pickFields(b));
+const sameBase = (a, b) => sameValues({ ...a, exalted: null }, { ...b, exalted: null });
 
 const replace = (library, kind, entry) => ({
   ...library,
@@ -119,7 +123,7 @@ const parseShare = (data) => {
 
 const PARSERS = { quests: parseQuest, purse: parseShare };
 
-export const parseEntry = (data, kind = 'enemies') => {
+export const parseEntry = (data, kind = 'creatures') => {
   const creature = PARSERS[kind] ? PARSERS[kind](data) : parseKind(kind, data);
   if (!creature || !Number.isSafeInteger(data.rev) || data.rev < 1 || typeof data.deleted !== 'boolean') return null;
   return { ...creature, rev: data.rev, deleted: data.deleted };
@@ -127,9 +131,30 @@ export const parseEntry = (data, kind = 'enemies') => {
 
 const listOf = (data, kind) => (Array.isArray(data?.[kind]) ? data[kind] : []);
 
-export const parseLibrary = (data) => Object.fromEntries(
-  SHARED.map((kind) => [kind, listOf(data, kind).map((entry) => parseEntry(entry, kind)).filter(Boolean)]),
-);
+const secondName = (entries, name) => {
+  let number = 2;
+  while (entries.some(({ id }) => id === slug(`${name} ${number}`))) number += 1;
+  return `${name} ${number}`;
+};
+
+/** Gleiches Wesen in beiden Listen wird ein Eintrag. Weichen die Werte ab, heißt der zweite "Name 2". */
+const fold = (entries) => entries.reduce((list, entry) => {
+  const index = list.findIndex(({ id }) => id === entry.id);
+  const known = list[index];
+  if (!known) return [...list, entry];
+  if (entry.deleted) return list;
+  if (known.deleted) return list.with(index, { ...entry, rev: Math.max(known.rev, entry.rev) });
+  if (sameBase(known, entry)) return known.exalted || !entry.exalted ? list : list.with(index, { ...known, exalted: entry.exalted });
+  const name = secondName(list, entry.name);
+  return [...list, { ...entry, name, id: uniqueId(list, name) }];
+}, []);
+
+const parseList = (data, kind) => listOf(data, kind).map((entry) => parseEntry(entry, LEGACY.includes(kind) ? 'creatures' : kind)).filter(Boolean);
+
+export const parseLibrary = (data) => ({
+  ...Object.fromEntries(SHARED.map((kind) => [kind, parseList(data, kind)])),
+  creatures: fold(['creatures', ...LEGACY].flatMap((kind) => parseList(data, kind))),
+});
 
 /** Liest die Repo-Liste. Ungültige und doppelte Einträge werden übersprungen und benannt. */
 export const parseCatalog = (data) => {
@@ -162,12 +187,11 @@ export const formatCatalog = (library, catalog) => {
 export const migrate = (data) => {
   let library = emptyLibrary();
   const ids = new Map();
-  for (const kind of KINDS) {
-    for (const creature of listOf(data, kind).map(parseCreature).filter(Boolean)) {
-      const id = uniqueId(library[kind], creature.name);
-      ids.set(creature.id, id);
-      library = put(library, kind, { ...creature, id });
-    }
+  for (const creature of LEGACY.flatMap((kind) => listOf(data, kind)).map(parseCreature).filter(Boolean)) {
+    const twin = library.creatures.find((entry) => sameValues(entry, creature));
+    const id = twin?.id ?? uniqueId(library.creatures, creature.name);
+    ids.set(creature.id, id);
+    if (!twin) library = put(library, 'creatures', { ...creature, id });
   }
   return { library, ids };
 };

@@ -8,7 +8,7 @@ App: https://soemii.github.io/dragoneclipse/
 
 ## Spielen
 
-1. In „Sammlung“ Mystlings und Gegner anlegen. Zu zweit wählt jeder einen Mystling, allein zwei.
+1. In „Sammlung“ Wesen anlegen. Jedes Wesen kann Mystling oder Gegner sein. Zu zweit wählt jeder einen Mystling, allein zwei.
 2. In „Verbinden“ auf einem Handy „Spiel starten“, mit dem anderen den QR-Code scannen.
 3. In „Spiel“ „Neuer Kampf“ tippen.
 
@@ -20,9 +20,9 @@ Browser der Handys, nicht auf einem Server.
 
 ## Wesen-Liste
 
-`data/wesen.json` enthält alle Mystlings, Gegner und Verderbnis-Karten
-(`corruptions`, Werte sind Aufschläge), die die App mitbringt. Pro
-Zeile ein Wesen, `element` und `subtype` dürfen fehlen. Mystlings
+`data/wesen.json` enthält alle Wesen (`creatures`, als Mystling oder Gegner nutzbar)
+und Verderbnis-Karten (`corruptions`, Werte sind Aufschläge), die die App mitbringt. Pro
+Zeile ein Wesen, `element` und `subtype` dürfen fehlen. Wesen
 können unter `exalted` die fünf Werte nach erfüllter Quest tragen. Änderungen brauchen
 keinen weiteren Schritt, die App lädt die Datei bei jedem Start.
 
