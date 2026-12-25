@@ -1,15 +1,9 @@
 {
-  "mystlings": [
-    { "name": "Firple", "element": "Water", "subtype": "", "willpower": 0, "defense": 1, "health": 20, "strength": 2, "swiftness": 2 },
-    { "name": "Golomo", "element": "Earth", "subtype": "", "willpower": 0, "defense": 0, "health": 24, "strength": 2, "swiftness": 1 },
-    { "name": "Young Alukah (Exalted)", "element": "Air", "subtype": "", "willpower": 0, "defense": 1, "health": 28, "strength": 3, "swiftness": 3 },
-    { "name": "Young Emberling", "element": "Fire", "subtype": "", "willpower": 0, "defense": 0, "health": 14, "strength": 4, "swiftness": 2 },
-    { "name": "Young Iceling", "element": "Water", "subtype": "", "willpower": 0, "defense": 0, "health": 16, "strength": 4, "swiftness": 2 }
-  ],
-  "enemies": [
+  "creatures": [
     { "name": "Firple", "element": "Water", "subtype": "", "willpower": 0, "defense": 1, "health": 20, "strength": 2, "swiftness": 2 },
     { "name": "Frightened Windraiser", "element": "Air", "subtype": "", "willpower": 0, "defense": 0, "health": 11, "strength": 3, "swiftness": 3 },
     { "name": "Golomo", "element": "Earth", "subtype": "", "willpower": 0, "defense": 0, "health": 24, "strength": 2, "swiftness": 1 },
+    { "name": "Young Alukah (Exalted)", "element": "Air", "subtype": "", "willpower": 0, "defense": 1, "health": 28, "strength": 3, "swiftness": 3 },
     { "name": "Young Emberling", "element": "Fire", "subtype": "", "willpower": 0, "defense": 0, "health": 14, "strength": 4, "swiftness": 2 },
     { "name": "Young Iceling", "element": "Water", "subtype": "", "willpower": 0, "defense": 0, "health": 16, "strength": 4, "swiftness": 2 }
   ],
